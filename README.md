@@ -28,9 +28,11 @@ reconnects and resyncs by itself.
 
 The name is the design rule: zero LSPs, zero servers, zero telemetry.
 
-The look is deep navy (Prussian blue): a `#060D24` canvas, `#0A1535` cards,
-`#0E1C47` raised surfaces, hairline `#1C2F66` borders, royal-blue `#3B82F6` actions with
-`#60A5FA` highlights, ice-white `#F1F5FF` type and green incoming amounts.
+The look is midnight navy glass: a `#050B1D → #081433` canvas under two cobalt auras, cards of
+`#10214E → #091330` glass with a hairline `#234382` border and an ice `#93C5FD` rim, inner tiles
+of `#0B1738 → #071028`, cobalt `#60A5FA → #2563EB` actions carrying navy `#050B1D` type, ice-white
+`#F1F5FF` type and green incoming amounts. The launcher icon is the bolt alone, the same shape the
+splash screen opens on before the wallet fades in.
 
 **Download.** Grab the release APK from
 [Releases](https://github.com/CoreJBH/zerowallet/releases/latest) and install it (allow
