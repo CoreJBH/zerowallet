@@ -1,6 +1,7 @@
 package com.corejbh.zerowallet.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,9 +23,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.corejbh.zerowallet.ui.components.BoltGlyph
+import com.corejbh.zerowallet.ui.components.BoltMark
 import com.corejbh.zerowallet.ui.components.PrimaryButton
+import com.corejbh.zerowallet.ui.theme.Grad
 import com.corejbh.zerowallet.ui.theme.Pal
+import com.corejbh.zerowallet.ui.theme.navyCanvas
 
 /**
  * Full-window lock in front of the wallet. The system prompt is shown over it as soon as
@@ -38,7 +41,7 @@ fun LockedScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Pal.Background)
+            .navyCanvas()
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 28.dp, vertical = 32.dp),
@@ -49,10 +52,11 @@ fun LockedScreen(
             modifier = Modifier
                 .size(64.dp)
                 .clip(RoundedCornerShape(20.dp))
-                .background(Pal.SurfaceElevated),
+                .background(Grad.glass())
+                .border(1.dp, Pal.Border, RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center
         ) {
-            BoltGlyph(Modifier.size(28.dp))
+            BoltMark(Modifier.size(30.dp))
         }
 
         Spacer(Modifier.height(24.dp))

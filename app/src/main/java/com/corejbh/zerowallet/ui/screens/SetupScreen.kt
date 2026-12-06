@@ -67,6 +67,7 @@ import com.corejbh.zerowallet.ui.components.GhostButton
 import com.corejbh.zerowallet.ui.components.PrimaryButton
 import com.corejbh.zerowallet.ui.components.SegmentedOptions
 import com.corejbh.zerowallet.ui.theme.Pal
+import com.corejbh.zerowallet.ui.theme.navyCanvas
 import kotlinx.coroutines.launch
 
 /**
@@ -124,7 +125,7 @@ fun SetupScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Pal.Background)
+            .navyCanvas()
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()

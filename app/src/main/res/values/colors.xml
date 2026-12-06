@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#060D24</color>
+    <!-- Canvas navy. The Android 12+ system splash and the window behind the first
+         Compose frame both use it, so the launch has no white flash. -->
+    <color name="ic_launcher_background">#050B1D</color>
 </resources>

@@ -57,7 +57,9 @@ import com.corejbh.zerowallet.ui.components.RefreshGlyph
 import com.corejbh.zerowallet.ui.components.ScanGlyph
 import com.corejbh.zerowallet.ui.components.SectionLabel
 import com.corejbh.zerowallet.ui.components.fiatText
+import com.corejbh.zerowallet.ui.theme.Grad
 import com.corejbh.zerowallet.ui.theme.Pal
+import com.corejbh.zerowallet.ui.theme.navyCanvas
 
 @Composable
 fun HomeScreen(
@@ -94,7 +96,7 @@ fun HomeScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Pal.Background)
+            .navyCanvas()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 48.dp)
     ) {
@@ -139,10 +141,15 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                ActionButton("Scan", onScan) { ScanGlyph(Modifier.size(24.dp)) }
-                ActionButton("Send", onSend) { ArrowGlyph(Modifier.size(24.dp), up = true) }
-                ActionButton("Receive", onReceive) { ArrowGlyph(Modifier.size(24.dp), up = false) }
-                ActionButton("Channels", onChannels) { PlusGlyph(Modifier.size(24.dp)) }
+                ActionButton("Scan", onScan) { color -> ScanGlyph(Modifier.size(24.dp), color) }
+                // Send is the one action the screen leans on: cobalt gradient, navy glyph.
+                ActionButton("Send", onSend, accent = true) { color ->
+                    ArrowGlyph(Modifier.size(24.dp), color, up = true)
+                }
+                ActionButton("Receive", onReceive) { color ->
+                    ArrowGlyph(Modifier.size(24.dp), color, up = false)
+                }
+                ActionButton("Channels", onChannels) { color -> PlusGlyph(Modifier.size(24.dp), color) }
             }
         }
 
@@ -184,7 +191,7 @@ private fun UnboundKeyBanner(detail: String?, onOpenSettings: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Pal.Surface)
+            .background(Grad.tile())
             .border(1.dp, Pal.Warning.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
             .padding(14.dp)
     ) {
@@ -230,7 +237,7 @@ private fun NodeErrorBanner(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Pal.Surface)
+            .background(Grad.tile())
             .border(1.dp, Pal.Danger.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
             .padding(14.dp)
     ) {
@@ -428,7 +435,7 @@ private fun PaymentItem(payment: PaymentRow, pending: Boolean = false, failed: B
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Pal.Surface),
+                .background(Grad.raised()),
             contentAlignment = Alignment.Center
         ) {
             if (payment.lightning) {

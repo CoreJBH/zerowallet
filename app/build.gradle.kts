@@ -147,8 +147,9 @@ android {
         applicationId = "com.corejbh.zerowallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.2.3"
+        // 1.3.0: the bolt icon and the navy-glass UI, with a launch splash.
+        versionCode = 25
+        versionName = "1.3.0"
 
         // Instrumented tests (Keystore, BiometricPrompt, FileProvider) run on a device with
         // `connectedDebugAndroidTest`; they are not part of CI, which has no device.

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The bolt alone, for Android 13+ themed icons: the system tints this silhouette with the
+     wallpaper colours, so it is one flat fill and no gradient. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M58.8,25.8 L37.2,57.6 L51.6,57.6 L48,82.2 L70.8,49.8 L56.4,49.8 Z" />
+</vector>

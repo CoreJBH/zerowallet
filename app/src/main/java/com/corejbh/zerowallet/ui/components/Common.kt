@@ -36,6 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -47,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.corejbh.zerowallet.core.FiatQuote
 import com.corejbh.zerowallet.core.Fmt
+import com.corejbh.zerowallet.ui.theme.Grad
 import com.corejbh.zerowallet.ui.theme.Pal
 
 /** Fiat string for the balance card and rows, falling back to a dash when offline. */
@@ -61,12 +65,25 @@ fun CardSurface(
     padding: Dp = 18.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    // Navy glass: a translucent navy fall, a hairline border, and one ice rim line across
+    // the top edge that is gone by the time it reaches the rounded corners.
+    val shape = RoundedCornerShape(22.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Pal.Surface)
-            .border(1.dp, Pal.Border, RoundedCornerShape(22.dp))
+            .clip(shape)
+            .background(Grad.glass())
+            .border(1.dp, Pal.Border, shape)
+            .drawBehind {
+                val inset = 18.dp.toPx()
+                val y = 1.dp.toPx()
+                drawLine(
+                    brush = Grad.rim(),
+                    start = Offset(inset, y),
+                    end = Offset(size.width - inset, y),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
             .padding(padding),
         content = content
     )
@@ -76,6 +93,7 @@ fun CardSurface(
 fun CircleIconButton(
     size: Dp = 56.dp,
     background: Color = Pal.SurfaceElevated,
+    brush: Brush? = null,
     border: Boolean = false,
     onClick: () -> Unit,
     content: @Composable () -> Unit
@@ -84,7 +102,7 @@ fun CircleIconButton(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(background)
+            .then(if (brush != null) Modifier.background(brush) else Modifier.background(background))
             .then(if (border) Modifier.border(1.dp, Pal.Border, CircleShape) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -93,16 +111,33 @@ fun CircleIconButton(
     }
 }
 
+/**
+ * One of the four home actions. [accent] carries the cobalt gradient and the canvas-navy glyph:
+ * it is the one action the screen wants the eye to land on, while the others stay navy glass.
+ */
 @Composable
 fun ActionButton(
     label: String,
     onClick: () -> Unit,
-    icon: @Composable () -> Unit
+    accent: Boolean = false,
+    icon: @Composable (Color) -> Unit
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        CircleIconButton(size = 64.dp, onClick = onClick) { icon() }
+        CircleIconButton(
+            size = 64.dp,
+            brush = if (accent) Grad.action() else Grad.raised(),
+            border = !accent,
+            onClick = onClick
+        ) {
+            icon(if (accent) Pal.OnAccent else Pal.TextPrimary)
+        }
         Spacer(Modifier.height(8.dp))
-        Text(label, color = Pal.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(
+            label,
+            color = if (accent) Pal.TextPrimary else Pal.TextSecondary,
+            fontSize = 13.sp,
+            fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium
+        )
     }
 }
 
@@ -131,37 +166,45 @@ fun WalletTextField(
                 modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
             )
         }
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(placeholder, color = Pal.TextTertiary, fontSize = 14.sp) },
-            textStyle = androidx.compose.ui.text.TextStyle(
-                color = Pal.TextPrimary,
-                fontSize = 14.sp,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-            ),
-            singleLine = singleLine,
-            minLines = minLines,
-            enabled = enabled,
-            shape = RoundedCornerShape(14.dp),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = keyboardType,
-                autoCorrectEnabled = autoCorrectEnabled
-            ),
-            trailingIcon = trailing,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Pal.TextTertiary,
-                unfocusedBorderColor = Pal.Border,
-                disabledBorderColor = Pal.Border,
-                focusedContainerColor = Pal.Surface,
-                unfocusedContainerColor = Pal.Surface,
-                disabledContainerColor = Pal.Surface,
-                cursorColor = Pal.TextPrimary,
-                focusedTextColor = Pal.TextPrimary,
-                unfocusedTextColor = Pal.TextPrimary
+        // The field's own container is transparent so the tile gradient shows through it.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Grad.tile())
+        ) {
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(placeholder, color = Pal.TextTertiary, fontSize = 14.sp) },
+                textStyle = androidx.compose.ui.text.TextStyle(
+                    color = Pal.TextPrimary,
+                    fontSize = 14.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                ),
+                singleLine = singleLine,
+                minLines = minLines,
+                enabled = enabled,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = keyboardType,
+                    autoCorrectEnabled = autoCorrectEnabled
+                ),
+                trailingIcon = trailing,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Pal.TextTertiary,
+                    unfocusedBorderColor = Pal.Border,
+                    disabledBorderColor = Pal.Border,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    disabledContainerColor = Color.Transparent,
+                    cursorColor = Pal.TextPrimary,
+                    focusedTextColor = Pal.TextPrimary,
+                    unfocusedTextColor = Pal.TextPrimary
+                )
             )
-        )
+        }
     }
 }
 
@@ -178,7 +221,7 @@ fun PrimaryButton(
             .fillMaxWidth()
             .height(52.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (enabled && !loading) Pal.Accent else Pal.SurfaceElevated)
+            .background(if (enabled && !loading) Grad.action() else Grad.tile())
             .clickable(enabled = enabled && !loading, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -191,6 +234,7 @@ fun PrimaryButton(
         } else {
             Text(
                 text,
+                // Navy on the cobalt gradient; a disabled action keeps the muted type.
                 color = if (enabled) Pal.OnAccent else Pal.TextTertiary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -212,7 +256,7 @@ fun GhostButton(
         modifier = modifier
             .height(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Pal.SurfaceElevated)
+            .background(Grad.raised())
             .border(1.dp, Pal.Border, RoundedCornerShape(14.dp))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -239,7 +283,7 @@ fun Banner(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Pal.SurfaceElevated)
+            .background(Grad.tile())
             .border(1.dp, tone.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
             .padding(14.dp)
     ) {
@@ -264,7 +308,7 @@ fun SegmentedOptions(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Pal.Surface)
+            .background(Grad.tile())
             .border(1.dp, Pal.Border, RoundedCornerShape(14.dp))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -276,7 +320,7 @@ fun SegmentedOptions(
                     .weight(1f)
                     .height(38.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(if (active) Pal.SurfaceElevated else Color.Transparent)
+                    .background(if (active) Grad.raised() else Grad.clear())
                     .clickable { onSelect(index) },
                 contentAlignment = Alignment.Center
             ) {
@@ -363,7 +407,7 @@ fun OutlineBox(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Pal.Surface)
+            .background(Grad.tile())
             .border(BorderStroke(1.dp, Pal.Border), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {

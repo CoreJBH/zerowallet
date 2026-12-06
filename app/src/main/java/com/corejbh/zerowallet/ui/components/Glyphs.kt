@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.corejbh.zerowallet.ui.theme.Grad
 import com.corejbh.zerowallet.ui.theme.Pal
 
 /**
@@ -190,4 +191,25 @@ fun BitcoinMark(size: Dp = 22.dp, color: Color = Pal.TextPrimary) {
 @Composable
 fun LightningMark(size: Dp = 18.dp, color: Color = Pal.TextPrimary) {
     BoltGlyph(Modifier.size(size), color)
+}
+
+/**
+ * The app mark: the bolt itself, ice at the head and cobalt at the foot, the same shape and
+ * gradient the launcher icon carries. Used on the splash screen and wherever the wallet shows
+ * itself rather than a control.
+ */
+@Composable
+fun BoltMark(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val path = Path().apply {
+            moveTo(size.width * 0.58f, size.height * 0.03f)
+            lineTo(size.width * 0.22f, size.height * 0.56f)
+            lineTo(size.width * 0.46f, size.height * 0.56f)
+            lineTo(size.width * 0.40f, size.height * 0.97f)
+            lineTo(size.width * 0.78f, size.height * 0.43f)
+            lineTo(size.width * 0.54f, size.height * 0.43f)
+            close()
+        }
+        drawPath(path, Grad.bolt())
+    }
 }

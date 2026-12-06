@@ -1,7 +1,6 @@
 package com.corejbh.zerowallet.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -17,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,12 +37,16 @@ import com.corejbh.zerowallet.core.SeedSealRequired
 import com.corejbh.zerowallet.ui.screens.LockedScreen
 import com.corejbh.zerowallet.ui.screens.ScannerScreen
 import com.corejbh.zerowallet.ui.screens.SetupScreen
+import com.corejbh.zerowallet.ui.screens.SPLASH_VISIBLE_MILLIS
+import com.corejbh.zerowallet.ui.screens.SplashOverlay
 import com.corejbh.zerowallet.ui.sheets.BackupSheet
 import com.corejbh.zerowallet.ui.sheets.ChannelsSheet
 import com.corejbh.zerowallet.ui.sheets.ReceiveSheet
 import com.corejbh.zerowallet.ui.sheets.SendSheet
 import com.corejbh.zerowallet.ui.sheets.SettingsSheet
 import com.corejbh.zerowallet.ui.theme.Pal
+import com.corejbh.zerowallet.ui.theme.navyCanvas
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -86,6 +90,13 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
     val lockedBySeed = state.seedLocked
 
     var sheet by remember { mutableStateOf(ActiveSheet.NONE) }
+    // The splash is an overlay over a wallet that is already composing: nothing waits for it,
+    // and it is remembered across a rotation so turning the phone does not replay it.
+    var splashVisible by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(SPLASH_VISIBLE_MILLIS)
+        splashVisible = false
+    }
     var scanning by remember { mutableStateOf(false) }
     var scanPurpose by remember { mutableStateOf(ScanPurpose.SEND) }
     var sendPrefill by remember { mutableStateOf("") }
@@ -323,18 +334,24 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
     // shown until the user authenticates, and the retry lives on this screen. This comes
     // before the lock-on-open screen because its prompt is the one that unseals the key.
     if (lockedBySeed) {
-        LockedScreen(
-            error = lock.seedError,
-            onUnlock = { unlockSeed() }
-        )
+        Box(Modifier.fillMaxSize().navyCanvas()) {
+            LockedScreen(
+                error = lock.seedError,
+                onUnlock = { unlockSeed() }
+            )
+            SplashOverlay(splashVisible)
+        }
         return
     }
 
     if (openLockEnabled && !lock.unlocked) {
-        LockedScreen(
-            error = lock.error,
-            onUnlock = { unlockWith("Authenticate to open your wallet.") }
-        )
+        Box(Modifier.fillMaxSize().navyCanvas()) {
+            LockedScreen(
+                error = lock.error,
+                onUnlock = { unlockWith("Authenticate to open your wallet.") }
+            )
+            SplashOverlay(splashVisible)
+        }
         return
     }
 
@@ -355,7 +372,7 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Pal.Background)
+            .navyCanvas()
     ) {
         if (state.setupRequired) {
             SetupScreen(
@@ -417,6 +434,9 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
                 onClose = { scanning = false }
             )
         }
+
+        // Last in the stack, so the launch frame is the splash whatever is behind it.
+        SplashOverlay(splashVisible)
     }
 
     when (sheet) {
