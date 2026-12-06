@@ -37,8 +37,7 @@ splash screen opens on before the wallet fades in.
 **Download.** Grab the release APK from
 [Releases](https://github.com/CoreJBH/zerowallet/releases/latest) and install it (allow
 "install unknown apps" for the app you open it with). Every artifact published from 1.2.0 on
-is built by the repository's CI from a signed `assembleRelease` build and its SHA-256 is listed
-on the release page. Release signing started with 1.2.0, so a phone still carrying a debug-signed
+is a signed `assembleRelease` build and its SHA-256 is listed on the release page. Release signing started with 1.2.0, so a phone still carrying a debug-signed
 build from 1.1.x has to remove that app first - write the recovery phrase down before it goes,
 because uninstalling deletes the only copy on the phone.
 
