@@ -136,7 +136,7 @@ class TenthReviewSourceTest {
     @Test
     fun aBackupExportWithoutARunningNodeStillNamesTheWallet() {
         val text = source(backupLayer)
-        val export = body(text, "suspend fun exportChannelBackup()")
+        val export = body(text, "suspend fun exportChannelBackup(")
         assertTrue("the identity is read for the manifest", export.contains("backupIdentity(network)"))
         assertTrue(
             "and it is read before the node is stopped",

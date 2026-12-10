@@ -84,10 +84,120 @@ class Prefs internal constructor(
         get() = prefs.getInt(KEY_CHANNEL_BACKUP_CHANNELS, 0)
         set(value) = prefs.edit().putInt(KEY_CHANNEL_BACKUP_CHANNELS, value).apply()
 
-    fun recordChannelBackup(epochSecs: Long, channels: Int) {
-        prefs.edit()
+    /** SHA-256 of the sealed file the last backup wrote, as hex; null when none was recorded. */
+    var lastChannelBackupSha256: String?
+        get() = prefs.getString(KEY_CHANNEL_BACKUP_SHA256, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrBlank()) {
+                editor.remove(KEY_CHANNEL_BACKUP_SHA256)
+            } else {
+                editor.putString(KEY_CHANNEL_BACKUP_SHA256, value)
+            }
+            editor.apply()
+        }
+
+    var lastChannelBackupBytes: Long
+        get() = prefs.getLong(KEY_CHANNEL_BACKUP_BYTES, 0L)
+        set(value) = prefs.edit().putLong(KEY_CHANNEL_BACKUP_BYTES, value).apply()
+
+    /** The last attempt to save a backup did not finish. */
+    var lastBackupFailed: Boolean
+        get() = prefs.getBoolean(KEY_BACKUP_FAILED, false)
+        set(value) = prefs.edit().putBoolean(KEY_BACKUP_FAILED, value).apply()
+
+    var lastBackupError: String?
+        get() = prefs.getString(KEY_BACKUP_ERROR, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrBlank()) editor.remove(KEY_BACKUP_ERROR) else editor.putString(KEY_BACKUP_ERROR, value)
+            editor.apply()
+        }
+
+    /** The last restore opened a backup written in an older format. */
+    var restoredLegacyFormat: Boolean
+        get() = prefs.getBoolean(KEY_RESTORED_LEGACY, false)
+        set(value) = prefs.edit().putBoolean(KEY_RESTORED_LEGACY, value).apply()
+
+    /** Automatic channel backups: on, the SAF folder, how often, and when one last ran. */
+    var autoBackupEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_BACKUP_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_BACKUP_ENABLED, value).apply()
+
+    var autoBackupFolderUri: String?
+        get() = prefs.getString(KEY_AUTO_BACKUP_URI, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrBlank()) editor.remove(KEY_AUTO_BACKUP_URI) else editor.putString(KEY_AUTO_BACKUP_URI, value)
+            editor.apply()
+        }
+
+    var autoBackupFolderLabel: String?
+        get() = prefs.getString(KEY_AUTO_BACKUP_LABEL, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            val editor = prefs.edit()
+            if (value.isNullOrBlank()) editor.remove(KEY_AUTO_BACKUP_LABEL) else editor.putString(KEY_AUTO_BACKUP_LABEL, value)
+            editor.apply()
+        }
+
+    var autoBackupMinIntervalMinutes: Int
+        get() = AutoBackupPolicy.normalizeInterval(
+            prefs.getInt(KEY_AUTO_BACKUP_INTERVAL, AutoBackupPolicy.DEFAULT_INTERVAL_MINUTES)
+        )
+        set(value) = prefs.edit()
+            .putInt(KEY_AUTO_BACKUP_INTERVAL, AutoBackupPolicy.normalizeInterval(value))
+            .apply()
+
+    var lastAutoBackupEpochSecs: Long?
+        get() = prefs.getLong(KEY_AUTO_BACKUP_AT, 0L).takeIf { it > 0L }
+        set(value) = prefs.edit().putLong(KEY_AUTO_BACKUP_AT, value ?: 0L).apply()
+
+    /** The day automatic saves are counted on, and how many ran that day. */
+    var autoBackupRunsDay: Long
+        get() = prefs.getLong(KEY_AUTO_BACKUP_DAY, Long.MIN_VALUE)
+        set(value) = prefs.edit().putLong(KEY_AUTO_BACKUP_DAY, value).apply()
+
+    var autoBackupRunsCount: Int
+        get() = prefs.getInt(KEY_AUTO_BACKUP_RUNS, 0)
+        set(value) = prefs.edit().putInt(KEY_AUTO_BACKUP_RUNS, value).apply()
+
+    /**
+     * Records a finished backup: when it was made, what it held, and the sealed file's own
+     * hash and size. A fresh backup clears the older-format flag, because the file that now
+     * exists is this build's.
+     */
+    fun recordChannelBackup(epochSecs: Long, channels: Int, sha256: String?, bytes: Long) {
+        val editor = prefs.edit()
             .putLong(KEY_CHANNEL_BACKUP_AT, epochSecs)
             .putInt(KEY_CHANNEL_BACKUP_CHANNELS, channels)
+            .putLong(KEY_CHANNEL_BACKUP_BYTES, bytes)
+            .putBoolean(KEY_BACKUP_FAILED, false)
+            .remove(KEY_BACKUP_ERROR)
+            .putBoolean(KEY_RESTORED_LEGACY, false)
+        if (sha256.isNullOrBlank()) {
+            editor.remove(KEY_CHANNEL_BACKUP_SHA256)
+        } else {
+            editor.putString(KEY_CHANNEL_BACKUP_SHA256, sha256)
+        }
+        editor.apply()
+    }
+
+    /** Records a backup that did not finish, so the card can say so instead of showing an old age. */
+    fun recordBackupFailure(message: String) {
+        prefs.edit()
+            .putBoolean(KEY_BACKUP_FAILED, true)
+            .putString(KEY_BACKUP_ERROR, message)
+            .apply()
+    }
+
+    /** Counts one automatic save on [nowEpochSecs]'s day. */
+    fun recordAutoBackupRun(nowEpochSecs: Long) {
+        val today = AutoBackupPolicy.dayIndex(nowEpochSecs)
+        val runs = AutoBackupPolicy.runsOnDay(autoBackupRunsDay, autoBackupRunsCount, today)
+        prefs.edit()
+            .putLong(KEY_AUTO_BACKUP_AT, nowEpochSecs)
+            .putLong(KEY_AUTO_BACKUP_DAY, today)
+            .putInt(KEY_AUTO_BACKUP_RUNS, runs + 1)
             .apply()
     }
 
@@ -320,6 +430,18 @@ class Prefs internal constructor(
         private const val KEY_CREATED_AT = "wallet_created_at"
         private const val KEY_CHANNEL_BACKUP_AT = "channel_backup_at"
         private const val KEY_CHANNEL_BACKUP_CHANNELS = "channel_backup_channels"
+        private const val KEY_CHANNEL_BACKUP_SHA256 = "channel_backup_sha256"
+        private const val KEY_CHANNEL_BACKUP_BYTES = "channel_backup_bytes"
+        private const val KEY_BACKUP_FAILED = "channel_backup_failed"
+        private const val KEY_BACKUP_ERROR = "channel_backup_error"
+        private const val KEY_RESTORED_LEGACY = "channel_backup_restored_legacy"
+        private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
+        private const val KEY_AUTO_BACKUP_URI = "auto_backup_folder_uri"
+        private const val KEY_AUTO_BACKUP_LABEL = "auto_backup_folder_label"
+        private const val KEY_AUTO_BACKUP_INTERVAL = "auto_backup_interval_minutes"
+        private const val KEY_AUTO_BACKUP_AT = "auto_backup_at"
+        private const val KEY_AUTO_BACKUP_DAY = "auto_backup_day"
+        private const val KEY_AUTO_BACKUP_RUNS = "auto_backup_runs"
         private const val KEY_NODE_STOPPED = "node_stopped_by_user"
         private const val KEY_LAST_NODE_ID = "last_node_id"
         private const val KEY_LAST_CHANNEL_COUNT = "last_channel_count"

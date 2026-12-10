@@ -160,6 +160,10 @@ internal class NodeRuntime(
      * or because the store itself could not be read.
      */
     suspend fun startNodeLocked(mnemonic: String): Throwable? {
+        // Whether the store was opened by this start. Only then may a failed start seal it
+        // again: a container that would not open must be left exactly as it is, or a failed
+        // open would overwrite the one copy of the store with the leftovers it could not read.
+        var storeOpened = false
         try {
             stopNodeLocked(keepState = true, nextStarting = true)
             core.update { it.copy(starting = true, busy = "Starting node", error = null) }
@@ -170,6 +174,17 @@ internal class NodeRuntime(
             // cleared. Creating an empty directory here would hide the real store from the
             // node, which would then start as a wallet with no channels.
             recoverNodeDirs(network)
+            // The store on disk is sealed whenever no node was running, so it is opened back
+            // into the chain's directory before ldk-node is handed the path. A container that
+            // will not open deletes nothing and stops the start with a sentence: an empty
+            // node built over it would look like a wallet whose channels vanished.
+            when (val opened = core.storeVault.open(network.id)) {
+                is StoreOpenResult.Failed -> throw NodeStartFailure(
+                    "The node store on this phone could not be opened: ${opened.detail}. " +
+                        "Restore the wallet from its recovery phrase, then from a channel backup if you have one."
+                )
+                else -> storeOpened = true
+            }
             val dir = core.networkDir(network).apply { mkdirs() }
             val logFile = NodeLog.file(core.appContext).apply { parentFile?.mkdirs() }
             // Keep the on-device log bounded. The node is stopped here, so the file is
@@ -205,6 +220,9 @@ internal class NodeRuntime(
             runCatching { core.node?.destroy() }
             core.node = null
             core.activeEsploraUrl = null
+            // No node is running any more, so the store this start had opened goes back to
+            // being a sealed container.
+            if (storeOpened) withContext(Dispatchers.IO) { sealStoresQuietly() }
             core.update {
                 it.copy(
                     running = false,
@@ -452,8 +470,20 @@ internal class NodeRuntime(
         core.nodeMutex.withLock { stopNodeLocked(keepState) }
     }
 
-    /** Stops the node; callers already holding [WalletCore.nodeMutex] use this. */
-    suspend fun stopNodeLocked(keepState: Boolean, nextStarting: Boolean = false) {
+    /**
+     * Stops the node; callers already holding [WalletCore.nodeMutex] use this.
+     *
+     * [seal] puts the store back into its Keystore-sealed container once the node is down. It
+     * is on for a stop that leaves the wallet down and off for a stop that is about to start
+     * the node again, where the plaintext directory is what the next start and any backup
+     * still being written need. A caller that reads the store itself (a backup export) turns
+     * it off explicitly.
+     */
+    suspend fun stopNodeLocked(
+        keepState: Boolean,
+        nextStarting: Boolean = false,
+        seal: Boolean = !nextStarting
+    ) {
         val loop = core.eventJob
         core.eventJob = null
         loop?.cancel()
@@ -472,6 +502,10 @@ internal class NodeRuntime(
             }
             runCatching { NodeLog.rotateIfNeeded(NodeLog.file(core.appContext)) }
         }
+        // The node has closed every file it had open; the store is now a thing to seal. A
+        // seal that fails leaves the plaintext where it was, which is the state this wallet
+        // had before the container existed.
+        if (seal) withContext(Dispatchers.IO) { sealStoresQuietly() }
         core.update {
             it.copy(
                 running = false,
@@ -528,11 +562,16 @@ internal class NodeRuntime(
             }
             is Event.ChannelReady -> {
                 core.say("Channel ready")
+                core.channelStoreChanged()
                 scheduleRefresh()
             }
-            is Event.ChannelPending -> scheduleRefresh()
+            is Event.ChannelPending -> {
+                core.channelStoreChanged()
+                scheduleRefresh()
+            }
             is Event.ChannelClosed -> {
                 core.say("Channel closed")
+                core.channelStoreChanged()
                 scheduleRefresh()
             }
             else -> Unit
@@ -652,6 +691,7 @@ internal class NodeRuntime(
                 core.say("Sync problem: ${core.describe(syncError)}")
             }
 
+            val channelsBefore = core.snapshot.channels
             val balances = runCatching { n.listBalances() }.getOrNull()
             // A read that failed is not an empty history: keep the rows the wallet already
             // shows instead of blanking them until the next successful read.
@@ -687,6 +727,10 @@ internal class NodeRuntime(
                     error = null
                 )
             }
+            // A channel that opened, closed or changed state is a store that moved; this is
+            // what schedules an automatic backup. Compared on the rows the list already
+            // builds, so nothing extra is read from the node.
+            if (core.snapshot.channels != channelsBefore) core.channelStoreChanged()
             core.recordIdentityIfChanged(network)
             if (balances != null) {
                 // Real numbers from a sync: they are what the next open shows while it waits.
@@ -937,6 +981,23 @@ internal class NodeRuntime(
     // ------------------------------------------------------------ node folders
 
     /**
+     * Seals every chain's store on disk; a failure is logged and leaves the plaintext.
+     *
+     * A seal that failed is not hidden: the store is still readable in the clear, and a user
+     * who believes it is sealed should hear otherwise. The message goes to the screen only
+     * while one is there, so a stop in the background does not queue a toast nobody sees.
+     */
+    private fun sealStoresQuietly() {
+        val failed = core.storeVault.sealAll()
+        failed.forEach { networkId ->
+            WalletCore.warn(TAG, "The node store of $networkId could not be sealed")
+        }
+        if (failed.isNotEmpty() && core.onScreen) {
+            core.say("The node store could not be sealed on this phone. It stays readable to this app only.")
+        }
+    }
+
+    /**
      * Puts a store back when a channel-backup import was interrupted, and clears what an
      * import that never reached the swap left behind.
      *
@@ -951,7 +1012,9 @@ internal class NodeRuntime(
         val root = core.ldkRoot()
         val dir = core.networkDir(network)
         val folders = root.list()?.filter { File(root, it).isDirectory }.orEmpty()
-        if (!dir.exists()) {
+        // A sealed store means this chain's directory is expected to be missing; putting a
+        // displaced folder back would race the container that holds the newer state.
+        if (!dir.exists() && !core.storeVault.isSealed(network.id)) {
             val previous = NodeDirs.newestPrevious(folders, network.id)?.let { File(root, it) }
             if (previous != null && previous.renameTo(dir)) {
                 WalletCore.warn(TAG, "Put ${previous.name} back as ${dir.name} after an interrupted import")

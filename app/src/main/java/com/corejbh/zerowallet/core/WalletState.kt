@@ -93,7 +93,39 @@ data class WalletState(
      * leaving the user to remember whether they ever saved one.
      */
     val lastChannelBackupEpochSecs: Long? = null,
-    val lastChannelBackupChannels: Int = 0
+    val lastChannelBackupChannels: Int = 0,
+    /**
+     * SHA-256 of the sealed file the last backup wrote, as hex, and its size. Recorded at the
+     * moment it is written, so the card can show that the file on disk is the one the wallet
+     * made - and so a test save has something to compare the file it reads back against.
+     * Null when the last backup predates the wallet recording a hash.
+     */
+    val lastChannelBackupSha256: String? = null,
+    val lastChannelBackupBytes: Long = 0L,
+
+    /** The last attempt to save a backup did not finish; [lastBackupError] says why. */
+    val lastBackupFailed: Boolean = false,
+    val lastBackupError: String? = null,
+
+    /**
+     * The last restore brought the store back from a backup written in an older format. The
+     * key that opened it came from a cheaper derivation, so the card keeps saying so until a
+     * fresh backup replaces the file.
+     */
+    val restoredLegacyFormat: Boolean = false,
+
+    /** Automatic channel backups: on, which folder, and how often at most. */
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupFolderLabel: String? = null,
+    val autoBackupMinIntervalMinutes: Int = AutoBackupPolicy.DEFAULT_INTERVAL_MINUTES,
+    val lastAutoBackupEpochSecs: Long? = null,
+
+    /**
+     * An automatic save is due but the Keystore would not open the phrase without the user: a
+     * key bound to the device lock keeps its window short, and a save must not raise the lock
+     * screen over work the user did not start. It runs after the next authentication.
+     */
+    val autoBackupWaitingForUnlock: Boolean = false
 ) {
     val totalSats: Long get() = onchainTotalSats + lightningBalanceSats
 
@@ -102,7 +134,6 @@ data class WalletState(
 }
 
 data class InvoiceResult(val invoice: String, val paymentHash: String)
-
 /**
  * A ready-to-save channel backup: the sealed file, a suggested name and what went into it.
  *
@@ -116,8 +147,25 @@ class ChannelBackupExport(
     val fileName: String,
     val manifest: BackupManifest,
     val fileCount: Int,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    /** SHA-256 of the sealed file, computed while it was written. */
+    val sha256: String
 )
+
+/**
+ * What restoring a channel backup did.
+ *
+ * The data being in place and the node running on it are two different outcomes: a start that
+ * failed because the chain source is unreachable leaves a good restore behind, and the sheet
+ * has to say that rather than report a restore that did not happen. [chainSourceFailure] is
+ * that case and nothing else - a store the node refuses still rolls back.
+ */
+class ChannelRestoreOutcome(
+    val manifest: BackupManifest,
+    val chainSourceFailure: Throwable? = null
+) {
+    val started: Boolean get() = chainSourceFailure == null
+}
 
 /** A payment request after the node has resolved its amount and description. */
 data class ResolvedTarget(

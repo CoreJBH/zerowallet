@@ -46,6 +46,16 @@ internal class WalletCore(context: Context) {
     val prefs = Prefs(appContext)
     val secureStore = SecureStore(appContext)
     val notes = PaymentNotes(appContext)
+
+    /**
+     * The node store at rest and the Keystore key that seals it.
+     *
+     * The store is sealed whenever the node is stopped and opened again before it starts, so
+     * what sits in this app's files while no node is running is a container the Keystore has
+     * to answer for. See [NodeStoreVault].
+     */
+    val storeKeys = NodeStoreKeys(appContext)
+    val storeVault = NodeStoreVault(File(appContext.filesDir, "ldk-node"), storeKeys)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** The running node, guarded by [nodeMutex] for every read and write. */
@@ -99,6 +109,20 @@ internal class WalletCore(context: Context) {
     val queuedStarts = AtomicInteger(0)
 
     val lifecycle = NodeLifecycle()
+
+    /**
+     * Told when the channel store may have moved, so an automatic backup can be scheduled.
+     *
+     * Set by [NodeManager] to [AutoBackup.onChannelsChanged]. It is a plain callback rather
+     * than a dependency because the runtime that raises it is built before the backup layer
+     * that listens.
+     */
+    @Volatile
+    var onChannelStoreChanged: (() -> Unit)? = null
+
+    fun channelStoreChanged() {
+        onChannelStoreChanged?.invoke()
+    }
 
     private val _state = MutableStateFlow(WalletState())
     val state: StateFlow<WalletState> = _state.asStateFlow()

@@ -121,6 +121,44 @@ alone, so the same file opens in either app. Once restored, the old app can be u
   same proof as a payment first. Importing is bounded (64 MB file, 4096 entries, 128 MB
   unpacked) so a wrong pick or a crafted archive cannot exhaust the phone, and the plaintext
   store is zeroed as soon as it has been read or written.
+- **The store sealed while the node is stopped.** ldk-node reads and writes plain files, so
+  the store can only be sealed when no node is running - and that is exactly when nobody is
+  watching the phone. Every stop packs `files/ldk-node/<chain>/` into one container encrypted
+  with AES-256-GCM under a key generated inside the Android Keystore (never exported, and not
+  bound to the device lock, because the node has to come back on its own), overwrites the
+  plaintext files and deletes them; every start opens it back into place before the node sees
+  the path. The ordering is crash-safe in both directions: the container is written to a
+  temporary file and renamed only when complete, the plaintext is deleted only after that, and
+  an open unpacks into a staging directory before it swaps. A process killed half way through
+  either leaves the whole store on one side or the other, and a container that will not open
+  deletes nothing and says so instead of starting an empty node over it.
+- **Automatic channel backups, while the wallet is open.** After a channel opens, closes or
+  becomes ready, a save runs a minute later; leaving the screen is the session's last chance
+  and runs one too. Both go through `AT MOST ONCE PER` 15 minutes, an hour or a day (the user
+  picks), at most three saves a day, and the newest three files kept. The folder is chosen
+  once with the system folder picker and kept with a persistable grant, and the file is the
+  same `.zwbackup` a manual save writes. There is deliberately no `WorkManager` job and no
+  background service: `Auto saves run while the wallet is open — this wallet keeps no
+  background service.` is printed on the card, because that is the whole truth of it. A save
+  whose recovery phrase cannot be read without the user waits for the next authentication
+  instead of raising a lock screen.
+- **A backup card that says where the wallet stands.** One of six badges - `BACKED UP`,
+  `BACKUP DUE`, `NO CHANNEL BACKUP`, `LAST BACKUP FAILED`, `RESTORED FROM OLD FORMAT`,
+  `NO CHANNELS YET` - a line with the saved time, its age, the channels it held and how many
+  opened since, the sealed file's SHA-256, and `SAVE BACKUP NOW`, `Share backup`, `Restore`
+  and `Test backup`. `Test backup` writes a real file into the chosen folder, reads that same
+  document back, compares its SHA-256 with the one the export computed and opens it with the
+  recovery phrase: the only way to know before the phone is gone that the copy which exists
+  can be restored. The home screen shows one line - and only when a backup is a day old,
+  failed, or channels moved since it - which opens the card.
+- **A restore that shows its steps.** `Restore` is a six-step sheet: what the file is, the
+  manifest it holds, what will be replaced, the device-lock prompt, a five-row checklist that
+  advances as the work really happens, and the result - including the case where the channel
+  data is in place and the node could not start yet, which is not a failed restore and says
+  so. A file that cannot be opened with this phone's phrase is refused before anything is
+  touched, a backup of another chain or another wallet is refused with the reason, and the
+  confirmation says the one thing the app cannot know: whether the file is the newest state
+  of the channels.
 - **A confirmation that proves something.** Confirming a new backup asks for two words drawn
   at random from the phrase (never a fixed pair that anyone who has seen the app would know),
   in password fields with autocorrect off, so neither the words nor the answer reach a
@@ -225,15 +263,18 @@ alone, so the same file opens in either app. Once restored, the old app can be u
   (`filesDir/ldk-node/<chain>`), holds the key material its Lightning channels and on-chain
   wallet need, derived from the phrase - a node built with the library's default entropy
   source keeps a `keys_seed` file there, and this app hands the library the mnemonic itself
-  instead, so that file is not written at all. Either way the library does not seal what it
-  keeps with the Keystore key the phrase uses. What protects it is the Android app sandbox, exactly and only that:
-  another app cannot read the directory, `allowBackup="false"` keeps it out of cloud backups
-  and device-to-device transfer, and the release build is not `android:debuggable`, so there
-  is no `run-as` or adb path to it on a device that is not rooted. A rooted phone, or one
-  whose app data is copied while unlocked, exposes it - the limitation every non-custodial
-  Android wallet shares, and the reason the node store leaves this phone only as the
-  encrypted `.zwbackup`. Lock-on-open stays off by default - an opt-in in Settings - because
-  sending, showing the phrase and wiping always authenticate on their own.
+  instead, so that file is not written at all. ldk-node has no encrypted-store option, so what
+  this app can do is seal it when no node is running: that is what 1.3.1 does. While the node
+  runs the directory is plain files, protected by the app sandbox - another app cannot read
+  it, `allowBackup="false"` keeps it out of cloud backups and device-to-device transfer, and
+  the release build is not `android:debuggable` - and while the node is stopped it is one
+  container under a Keystore key that cannot be copied off the phone. What that key does not
+  do is require the screen lock: the node comes back on resume without a prompt, so code
+  running inside this app's own uid on a rooted phone can ask the Keystore the same question
+  the app does. A rooted phone is therefore still the boundary, which is why the node store
+  also leaves this phone only as the encrypted `.zwbackup`. Lock-on-open stays off by default
+  - an opt-in in Settings - because sending, showing the phrase and wiping always
+  authenticate on their own.
 - **No screenshots, no Recents thumbnail.** The window is `FLAG_SECURE`, so the wallet is
   blocked from screenshots and screen recording and blanked in the recent-apps list. The
   recovery phrase and the setup/restore screens force it on even if the setting is off.
@@ -446,7 +487,7 @@ Compose UI  ──  WalletViewModel (lock state machine)  ──  NodeManager (f
   for the two ARM ABIs.
 - BOLT12 and inbound Lightning need network reachability; a phone behind carrier NAT cannot
   accept inbound connections without port forwarding.
-- This is a self-custody wallet at `1.3.0`: keep amounts you are willing to lose while the
+- This is a self-custody wallet at `1.3.1`: keep amounts you are willing to lose while the
   peer-to-peer flows get real-world mileage.
 
 ## Build
@@ -519,6 +560,7 @@ app/src/main/java/com/corejbh/zerowallet/
   core/PaymentLayer.kt       invoices, offers, sends, channels
   core/MarketLayer.kt        fiat price loop and fee rate
   core/                      plus the plain-Kotlin rules (lifecycle, BIP-39, endpoint, fee, backup format) and the Keystore stores
+  core/NodeStoreVault.kt     the node store's at-rest container, and the crash orderings around it
   ui/                        home screen, lock screen, sheets, word-box setup and scanner
 app/src/test/                the JVM suite: format, rules and source-shape checks
 app/src/androidTest/         Keystore, BiometricPrompt and FileProvider, on a device

@@ -2,6 +2,7 @@ package com.corejbh.zerowallet.core
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +19,9 @@ data class BackupTransferState(
     val message: String? = null,
     val failed: Boolean = false,
     /** A backup the user just picked, decrypted no further than its header, waiting for confirmation. */
-    val restoreFile: File? = null
+    val restoreFile: File? = null,
+    /** A folder the user picked for automatic backups, for the settings card to store. */
+    val treeUri: Uri? = null
 )
 
 /**
@@ -69,6 +72,7 @@ object BackupTransfer {
     private var host: Activity? = null
     private var saveLauncher: ((String) -> Unit)? = null
     private var openLauncher: (() -> Unit)? = null
+    private var treeLauncher: (() -> Unit)? = null
 
     /**
      * The sealed export a pending "save as" dialog will write, and when it was prepared.
@@ -87,10 +91,16 @@ object BackupTransfer {
     val state: StateFlow<BackupTransferState> = _state.asStateFlow()
 
     /** Called by the activity once its picker launchers exist. */
-    fun bind(activity: Activity, save: (String) -> Unit, open: () -> Unit) {
+    fun bind(
+        activity: Activity,
+        save: (String) -> Unit,
+        open: () -> Unit,
+        folder: () -> Unit
+    ) {
         host = activity
         saveLauncher = save
         openLauncher = open
+        treeLauncher = folder
     }
 
     /**
@@ -105,6 +115,7 @@ object BackupTransfer {
         host = null
         saveLauncher = null
         openLauncher = null
+        treeLauncher = null
         if (!activityRecreating) {
             pendingExport = null
             pendingExportAt = 0L
@@ -127,6 +138,39 @@ object BackupTransfer {
         _state.value = BackupTransferState()
         launch()
         return true
+    }
+
+    /** Opens the system folder picker for the automatic backup folder. */
+    fun requestFolder(): Boolean {
+        val launch = treeLauncher ?: return false
+        _state.update { it.copy(treeUri = null) }
+        launch()
+        return true
+    }
+
+    /**
+     * The user picked a folder for automatic backups.
+     *
+     * The permission is taken for as long as this install lives, which is what lets a later
+     * session write into the same folder without asking again. A provider that refuses the
+     * persistable grant (some cloud providers do) is reported instead of being saved as a
+     * folder that will fail at the next save.
+     */
+    fun onTreeResult(context: Context, uri: Uri?) {
+        if (uri == null) return
+        val resolver = context.applicationContext.contentResolver
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val granted = runCatching { resolver.takePersistableUriPermission(uri, flags) }
+        if (granted.isFailure) {
+            publish("This folder cannot be kept for later saves. Pick another one.", failed = true)
+            return
+        }
+        _state.update { it.copy(treeUri = uri, message = null, failed = false) }
+    }
+
+    /** The UI stored the picked folder; forget it here. */
+    fun consumeTree() {
+        _state.update { it.copy(treeUri = null) }
     }
 
     /** The user finished the "save as" dialog. */

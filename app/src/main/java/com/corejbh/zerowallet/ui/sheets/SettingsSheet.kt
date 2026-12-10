@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -46,12 +48,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.FileProvider
 import com.corejbh.zerowallet.WalletViewModel
 import com.corejbh.zerowallet.core.Authorization
-import com.corejbh.zerowallet.core.BackupManifest
-import com.corejbh.zerowallet.core.BackupReview
 import com.corejbh.zerowallet.core.BackupTransfer
+import com.corejbh.zerowallet.core.AutoBackupFolder
 import com.corejbh.zerowallet.core.ChannelBackup
 import com.corejbh.zerowallet.core.ChannelBackupExport
-import com.corejbh.zerowallet.core.ChannelBackupReview
 import com.corejbh.zerowallet.core.ChainNetwork
 import com.corejbh.zerowallet.core.DeviceLockSettings
 import com.corejbh.zerowallet.core.Fmt
@@ -67,19 +67,20 @@ import com.corejbh.zerowallet.ui.components.SheetHeader
 import com.corejbh.zerowallet.ui.components.WalletSheet
 import com.corejbh.zerowallet.ui.components.WalletTextField
 import com.corejbh.zerowallet.ui.theme.Pal
-import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Settings: network, Esplora endpoint, gossip source, node identity, seed and wipe. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SettingsSheet(
     vm: WalletViewModel,
     state: WalletState,
     lockAvailable: Boolean,
     onBackup: () -> Unit,
+    onOpenRestore: () -> Unit,
     authorization: Authorization,
+    /** The sheet was opened from the home screen's backup strip: show the card first. */
+    focusBackup: Boolean = false,
     onClose: () -> Unit
 ) {
     var esplora by remember(state.esploraUrl) { mutableStateOf(state.esploraUrl) }
@@ -88,35 +89,33 @@ fun SettingsSheet(
     var backupBusy by remember { mutableStateOf(false) }
     var backupNote by remember { mutableStateOf<String?>(null) }
     var backupError by remember { mutableStateOf<String?>(null) }
-    var pendingRestore by remember { mutableStateOf<PendingRestore?>(null) }
     var wiping by remember { mutableStateOf(false) }
     var wipeError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val transfer by BackupTransfer.state.collectAsStateWithLifecycle()
+    val backupRequester = remember { BringIntoViewRequester() }
+    val folder = remember(context) { AutoBackupFolder(context.applicationContext) }
     // The age of the last backup is shown against the moment the sheet opened; a snapshot is
     // judged in days, so a second one way or the other is not what this screen is for.
     val nowEpochSecs = remember { System.currentTimeMillis() / 1000L }
 
-    // The picked file arrives through the activity-owned picker, so it still lands even when
-    // the picker backgrounded the app and lock-on-open took the wallet out of composition.
-    LaunchedEffect(transfer.restoreFile) {
-        val file = transfer.restoreFile ?: return@LaunchedEffect
-        BackupTransfer.consumeRestoreFile()
-        // Read the file before anything is asked or replaced. The date it was made, the
-        // wallet it belongs to and whether it may be restored here are what the confirmation
-        // is built from, and a file that cannot be opened says so without touching the store.
-        pendingRestore = PendingRestore(file = file, loading = true)
-        pendingRestore = vm.inspectChannelBackup(file).fold(
-            onSuccess = { review -> PendingRestore(file = file, review = review, loading = false) },
-            onFailure = { failure ->
-                PendingRestore(
-                    file = file,
-                    error = failure.message ?: "This backup could not be opened",
-                    loading = false
-                )
-            }
-        )
+    // Opened from the home strip: the backup card is at the bottom of a long sheet, so the
+    // sheet scrolls to it instead of leaving the user to find it.
+    LaunchedEffect(focusBackup) {
+        if (focusBackup) {
+            kotlinx.coroutines.delay(150)
+            runCatching { backupRequester.bringIntoView() }
+        }
+    }
+
+    // The folder the user picked arrives through the activity-owned picker. It is stored with
+    // the label the provider shows, and the grant that came with it is already persisted.
+    LaunchedEffect(transfer.treeUri) {
+        val uri = transfer.treeUri ?: return@LaunchedEffect
+        BackupTransfer.consumeTree()
+        vm.setAutoBackupFolder(uri, folder.label(uri))
+        backupNote = "Automatic backups will be written to ${folder.label(uri)}."
     }
 
     val statusText = backupError ?: transfer.message ?: backupNote
@@ -140,6 +139,31 @@ fun SettingsSheet(
                         }
                     }
                     .onFailure { backupError = it.message ?: "The backup could not be prepared" }
+                backupBusy = false
+            }
+        }
+    }
+
+    /**
+     * `Test backup`: a real file in the folder, read back and opened again. It is the only
+     * way to know before the phone is gone that the copy which exists can be restored.
+     */
+    fun runTestBackup() {
+        authorization.guarded("Authenticate to test a channel backup.") {
+            scope.launch {
+                backupBusy = true
+                backupError = null
+                backupNote = null
+                vm.testChannelBackup()
+                    .onSuccess { report ->
+                        backupNote = if (report.hashMatches) {
+                            "Test passed: ${report.fileName} reads back identical " +
+                                "(${report.channels} channels) and opens with your recovery phrase."
+                        } else {
+                            "The file in the folder did not read back identically."
+                        }
+                    }
+                    .onFailure { backupError = it.message ?: "The test backup did not pass" }
                 backupBusy = false
             }
         }
@@ -484,12 +508,13 @@ fun SettingsSheet(
             Spacer(Modifier.height(4.dp))
             Text(
                 "Channels, the on-chain wallet and the node's store live in this app's own " +
-                    "storage (files/ldk-node/). That copy is not sealed with your recovery " +
-                    "phrase the way the phrase is: what protects it is the app sandbox - no " +
-                    "other app can read it, it is left out of cloud backups, and a release " +
-                    "build is not debuggable. A rooted phone or a compromise of the whole " +
-                    "device is outside what this app can stop, which is why the phrase on " +
-                    "paper, not the phone, is what you keep.",
+                    "storage (files/ldk-node/). While the node is stopped that store is one " +
+                    "sealed file, encrypted with a key that lives in this phone's Keystore and " +
+                    "cannot be copied out of it; while the node runs it has to be plain files, " +
+                    "because that is what ldk-node reads. The key is not tied to your screen " +
+                    "lock - the node has to start on its own - so this stops a copy of these " +
+                    "files being read elsewhere, not code running inside this app's uid on a " +
+                    "rooted phone. The phrase on paper, not the phone, is what you keep.",
                 color = Pal.TextTertiary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp
@@ -512,102 +537,30 @@ fun SettingsSheet(
             modifier = Modifier.fillMaxWidth()
         )
 
-        SectionLabel("Lightning channel backup")
+        SectionLabel("LIGHTNING CHANNEL BACKUP")
 
-        Text(
-            "Open channels live only on this phone. This saves the node's channel data as one " +
-                "file, locked with your recovery phrase, so Google Drive or the share sheet can hold " +
-                "it without anyone being able to read it.",
-            color = Pal.TextSecondary,
-            fontSize = 11.sp,
-            lineHeight = 15.sp
-        )
-        Spacer(Modifier.height(10.dp))
-        // How old the last snapshot from this phone is, before the buttons that make a new
-        // one: a backup nobody refreshed is the one that costs a force-close.
-        val lastBackupAge = ChannelBackupReview.ageLabel(state.lastChannelBackupEpochSecs, nowEpochSecs)
-        val hasChannels = state.channels.isNotEmpty()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Pal.Surface)
-                .border(1.dp, Pal.Border, RoundedCornerShape(14.dp))
-                .padding(14.dp)
-        ) {
-            Text(
-                when {
-                    lastBackupAge != null ->
-                        "Last backup from this phone: $lastBackupAge" +
-                            if (state.lastChannelBackupChannels > 0) {
-                                " (${state.lastChannelBackupChannels} channels)"
-                            } else {
-                                ""
-                            }
-                    hasChannels -> "No backup has been saved from this phone"
-                    else -> "No channel backup saved from this phone yet"
-                },
-                color = if (lastBackupAge == null && hasChannels) Pal.Warning else Pal.TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            )
-            if (hasChannels) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "A backup only knows the channel states it saw. Every payment since then " +
-                        "makes the file older than the channel, and an old snapshot closes the " +
-                        "channels that moved when it is restored. Save a new one after your " +
-                        "channels change, and keep the newest.",
-                    color = Pal.TextTertiary,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        PrimaryButton(
-            text = if (backupBusy) "Working" else "Save backup to Drive",
-            onClick = { prepareBackup(share = false) },
-            enabled = !backupBusy && state.seedPresent,
-            loading = backupBusy
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GhostButton(
-                text = "Share backup",
-                onClick = { prepareBackup(share = true) },
-                modifier = Modifier.weight(1f),
-                enabled = !backupBusy && state.seedPresent
-            )
-            GhostButton(
-                text = "Restore backup",
-                onClick = {
-                    backupError = null
-                    if (!BackupTransfer.requestOpen()) {
-                        backupError = "The file picker is not available right now"
-                    }
-                },
-                modifier = Modifier.weight(1f),
-                enabled = !backupBusy && state.seedPresent
-            )
-        }
-        if (statusText != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                statusText,
-                color = if (statusFailed) Pal.Danger else Pal.Positive,
-                fontSize = 11.sp,
-                lineHeight = 15.sp
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Only these same 12 or 24 words open it - ZeroWallet cannot open it for you. Restore " +
-                "works after the phrase is on the phone: pick the file, read what it holds, and " +
-                "confirm - the node then replaces its channel data with it.",
-            color = Pal.TextTertiary,
-            fontSize = 11.sp,
-            lineHeight = 15.sp
+        ChannelBackupCard(
+            state = state,
+            nowEpochSecs = nowEpochSecs,
+            busy = backupBusy,
+            statusText = statusText,
+            statusFailed = statusFailed,
+            onSaveNow = { prepareBackup(share = false) },
+            onShare = { prepareBackup(share = true) },
+            onRestore = {
+                backupError = null
+                onOpenRestore()
+            },
+            onTest = { runTestBackup() },
+            onChooseFolder = {
+                backupError = null
+                if (!BackupTransfer.requestFolder()) {
+                    backupError = "The folder picker is not available right now"
+                }
+            },
+            onAutoEnabled = { enabled -> vm.setAutoBackupEnabled(enabled) },
+            onInterval = { minutes -> vm.setAutoBackupInterval(minutes) },
+            modifier = Modifier.bringIntoViewRequester(backupRequester)
         )
 
         Spacer(Modifier.height(24.dp))
@@ -624,153 +577,6 @@ fun SettingsSheet(
             color = Pal.TextTertiary,
             fontSize = 11.sp,
             lineHeight = 15.sp
-        )
-    }
-
-    pendingRestore?.let { pending ->
-        val review = pending.review
-        val blocked = review != null && !review.canRestore
-        AlertDialog(
-            onDismissRequest = {
-                BackupTransfer.discard(pending.file)
-                pendingRestore = null
-            },
-            containerColor = Pal.SurfaceElevated,
-            titleContentColor = Pal.TextPrimary,
-            textContentColor = Pal.TextSecondary,
-            title = {
-                Text(
-                    when {
-                        blocked -> "This backup cannot be restored here"
-                        else -> "Restore channel backup?"
-                    }
-                )
-            },
-            text = {
-                // The warnings are longer than one screen on a phone, and a confirmation that
-                // cannot be read to the end is not a warning.
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    when {
-                        pending.loading -> Text(
-                            "Opening the backup with your recovery phrase…",
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp
-                        )
-
-                        pending.error != null -> Text(
-                            pending.error,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            color = Pal.Danger
-                        )
-
-                        review != null -> {
-                            LabelRow("Saved", backupDateLabel(review, nowEpochSecs))
-                            Spacer(Modifier.height(6.dp))
-                            LabelRow("Network", review.manifest.network)
-                            Spacer(Modifier.height(6.dp))
-                            LabelRow("Channels", review.manifest.channelCount.toString())
-                            Spacer(Modifier.height(6.dp))
-                            LabelRow(
-                                "Node",
-                                review.manifest.nodeId.takeIf { it.isNotBlank() }
-                                    ?.let { Fmt.shortId(it) } ?: "not named"
-                            )
-                            if (review.problems.isNotEmpty()) {
-                                Spacer(Modifier.height(12.dp))
-                                review.problems.forEach { problem ->
-                                    Text(
-                                        problem,
-                                        color = Pal.Danger,
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            review.warnings.forEach { warning ->
-                                Text(
-                                    warning,
-                                    color = Pal.TextSecondary,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp
-                                )
-                                Spacer(Modifier.height(8.dp))
-                            }
-                            Text(
-                                "The channel data on this phone is replaced with the backup and " +
-                                    "the node restarts.",
-                                color = Pal.TextTertiary,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            )
-                            if (review.canRestore) {
-                                Spacer(Modifier.height(12.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(
-                                        checked = pending.acknowledged,
-                                        onCheckedChange = { checked ->
-                                            pendingRestore = pending.copy(acknowledged = checked)
-                                        },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = Pal.Accent,
-                                            uncheckedColor = Pal.TextSecondary,
-                                            checkmarkColor = Pal.OnAccent
-                                        )
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "I understand that restoring an older state can " +
-                                            "force-close channels that changed since.",
-                                        color = Pal.TextPrimary,
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = review != null && review.canRestore && pending.acknowledged,
-                    onClick = {
-                        val file = pending.file
-                        pendingRestore = null
-                        // Replacing the channel data can cost the funds in a live channel, so
-                        // it asks for the same proof as a payment before it runs.
-                        authorization.guarded("Authenticate to restore a channel backup.") {
-                            scope.launch {
-                                backupBusy = true
-                                backupError = null
-                                backupNote = null
-                                BackupTransfer.reset()
-                                vm.importChannelBackup(file)
-                                    .onSuccess { manifest: BackupManifest ->
-                                        backupNote = "Restored ${manifest.channelCount} channels from a " +
-                                            "${manifest.network} backup"
-                                    }
-                                    .onFailure {
-                                        backupError = it.message ?: "The backup could not be restored"
-                                    }
-                                backupBusy = false
-                            }
-                        }
-                    }
-                ) {
-                    Text("Restore", color = if (review?.canRestore == true) Pal.AccentBright else Pal.TextTertiary)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    BackupTransfer.discard(pending.file)
-                    pendingRestore = null
-                }) {
-                    Text("Cancel", color = Pal.TextSecondary)
-                }
-            }
         )
     }
 
@@ -839,23 +645,6 @@ fun SettingsSheet(
             }
         )
     }
-}
-
-/** A file picked for a restore, and what reading it said about itself. */
-private data class PendingRestore(
-    val file: File,
-    val review: BackupReview? = null,
-    val error: String? = null,
-    val loading: Boolean = false,
-    val acknowledged: Boolean = false
-)
-
-/** "Nov 20, 21:14 (2 days ago)": when the file was made, in the one line that fits a dialog. */
-private fun backupDateLabel(review: BackupReview, nowEpochSecs: Long): String {
-    val created = review.manifest.createdAtEpochSecs
-    if (created <= 0L) return "date not recorded"
-    val age = ChannelBackupReview.ageLabel(created, nowEpochSecs)
-    return Fmt.dateTime(created) + if (age != null) " ($age)" else ""
 }
 
 @Composable

@@ -22,6 +22,8 @@ import com.corejbh.zerowallet.ui.theme.PureWalletTheme
  *
  * The channel backup file pickers are registered here too: the system picker (where Google
  * Drive shows up) backgrounds the app, and these launchers survive that even with lock-on-open.
+ * The folder picker is the same round trip for the automatic backup folder, which is chosen
+ * once and kept with a persistable grant.
  */
 class MainActivity : FragmentActivity() {
 
@@ -33,13 +35,18 @@ class MainActivity : FragmentActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri -> BackupTransfer.onOpenResult(this, uri) }
 
+    private val openBackupFolder = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> BackupTransfer.onTreeResult(this, uri) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ScreenSecurity.apply(this, Prefs(this).screenProtection)
         BackupTransfer.bind(
             this,
             save = { fileName -> saveBackup.launch(fileName) },
-            open = { openBackup.launch(arrayOf("*/*")) }
+            open = { openBackup.launch(arrayOf("*/*")) },
+            folder = { openBackupFolder.launch(null) }
         )
         enableEdgeToEdge()
         setContent {

@@ -2,9 +2,38 @@ package com.corejbh.zerowallet.core
 
 import com.corejbh.zerowallet.BuildConfig
 import java.io.File
+import java.security.DigestOutputStream
+import java.security.MessageDigest
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/**
+ * A save that needs the recovery phrase, on a phone whose Keystore will not open it without
+ * the user. Nothing was written: the caller can wait for the next authentication instead of
+ * reporting a backup that failed.
+ */
+internal class BackupSeedLocked :
+    IllegalStateException("The recovery phrase has to be unlocked before this save can run")
+
+/** The five things a restore does, in the order the progress list shows them. */
+enum class RestoreStep {
+    /** The file was opened with this phone's recovery phrase. */
+    OPENED,
+
+    /** The manifest inside it was read. */
+    READ,
+
+    /** It was checked against this wallet's chain and node. */
+    CHECKED,
+
+    /** The node store on the phone was replaced, with the old one kept aside. */
+    REPLACED,
+
+    /** The node was started from the restored store. */
+    STARTED
+}
 
 /**
  * The backup layer: the encrypted channel backup, out and back in.
@@ -30,13 +59,24 @@ internal class BackupLayer(
      * or the file picker.
      *
      * The node is stopped only while its files are copied, and is started again before this
-     * returns, so the picker does not leave the wallet offline.
+     * returns, so the picker does not leave the wallet offline. The sealed file's SHA-256 is
+     * computed as it is written, so the wallet can later say which file it made and a test
+     * save has something to compare the document it reads back against.
+     *
+     * @param allowInteraction when false, the phrase is only read if the Keystore answers
+     *   without asking the user - an automatic save runs while the wallet is open and must
+     *   not raise a lock screen over work the user did not start.
      */
-    suspend fun exportChannelBackup(): Result<ChannelBackupExport> = withContext(Dispatchers.IO) {
+    suspend fun exportChannelBackup(allowInteraction: Boolean = true): Result<ChannelBackupExport> =
+        withContext(Dispatchers.IO) {
         runCatching {
             core.nodeMutex.withLock {
-                val mnemonic = core.seedOrNull()
-                    ?: throw IllegalStateException("This device has no recovery phrase to seal a backup with")
+                val mnemonic = (if (allowInteraction) core.seedOrNull() else core.seedIfAvailable())
+                    ?: if (allowInteraction) {
+                        throw IllegalStateException("This device has no recovery phrase to seal a backup with")
+                    } else {
+                        throw BackupSeedLocked()
+                    }
                 val network = core.prefs.network
                 val wasRunning = core.node != null
                 // Read before the node is stopped: the manifest has to name the wallet and its
@@ -50,7 +90,19 @@ internal class BackupLayer(
                 core.update { it.copy(busy = "Packing channel backup") }
                 var plain: File? = null
                 try {
-                    runtime.stopNodeLocked(keepState = true)
+                    // The store is read, not left alone: sealing it here would delete the
+                    // plaintext this export is about to pack.
+                    runtime.stopNodeLocked(keepState = true, seal = false)
+                    // A wallet whose node was stopped when the backup was asked for has its
+                    // store in the sealed container, so it is opened back into the chain's
+                    // directory before anything reads it. It is sealed again below when no
+                    // node is started.
+                    when (val opened = core.storeVault.open(network.id)) {
+                        is StoreOpenResult.Failed -> throw IllegalStateException(
+                            "The node store on this phone could not be opened: ${opened.detail}"
+                        )
+                        else -> Unit
+                    }
                     val dir = core.networkDir(network)
                     val manifest = BackupManifest(
                         network = network.id,
@@ -69,18 +121,33 @@ internal class BackupLayer(
                         exportDir,
                         ChannelBackup.suggestedFileName(network.id, manifest.createdAtEpochSecs)
                     )
+                    val digest = MessageDigest.getInstance("SHA-256")
                     archiveFile.inputStream().use { input ->
-                        sealed.outputStream().use { out ->
-                            ChannelBackup.encryptStream(mnemonic, input, out)
+                        sealed.outputStream().use { fileOut ->
+                            val digestOut = DigestOutputStream(fileOut, digest)
+                            ChannelBackup.encryptStream(mnemonic, input, digestOut)
+                            digestOut.flush()
                         }
                     }
-                    // Remembered so Settings can say how old the last backup is: a snapshot
-                    // nobody refreshed is the one that costs a force-close.
-                    core.prefs.recordChannelBackup(manifest.createdAtEpochSecs, manifest.channelCount)
+                    val sha256 = hex(digest.digest())
+                    // Remembered so Settings can say how old the last backup is, what it held
+                    // and which file it was: a snapshot nobody refreshed is the one that costs
+                    // a force-close, and a file nobody can identify cannot be tested.
+                    core.prefs.recordChannelBackup(
+                        manifest.createdAtEpochSecs,
+                        manifest.channelCount,
+                        sha256,
+                        sealed.length()
+                    )
                     core.update {
                         it.copy(
                             lastChannelBackupEpochSecs = manifest.createdAtEpochSecs,
-                            lastChannelBackupChannels = manifest.channelCount
+                            lastChannelBackupChannels = manifest.channelCount,
+                            lastChannelBackupSha256 = sha256,
+                            lastChannelBackupBytes = sealed.length(),
+                            lastBackupFailed = false,
+                            lastBackupError = null,
+                            restoredLegacyFormat = false
                         )
                     }
                     ChannelBackupExport(
@@ -88,14 +155,15 @@ internal class BackupLayer(
                         fileName = sealed.name,
                         manifest = manifest,
                         fileCount = fileCount,
-                        sizeBytes = sealed.length()
+                        sizeBytes = sealed.length(),
+                        sha256 = sha256
                     )
                 } finally {
                     // The archive is the node's plaintext store on disk: overwrite it before
                     // it goes, so a later read of a freed block finds nothing.
                     plain?.let { wipeAndDelete(it) }
                     core.update { it.copy(busy = null) }
-                    if (wasRunning) runtime.startNodeLocked(mnemonic)
+                    if (wasRunning) runtime.startNodeLocked(mnemonic) else core.storeVault.sealAll()
                 }
             }
         }
@@ -146,8 +214,15 @@ internal class BackupLayer(
      * phone is offline or the Lightning port is taken says nothing about the backup, and
      * throwing a good restore away for it used to leave the user with neither the backup nor
      * the store it replaced. The node is simply started again when the network is back.
+     *
+     * The answer distinguishes those two: [ChannelRestoreOutcome.chainSourceFailure] is set
+     * when the data is in place and only the start did not work yet, which the sheet shows as
+     * a partial success rather than as a failed restore.
      */
-    suspend fun importChannelBackup(file: File): Result<BackupManifest> = withContext(Dispatchers.IO) {
+    suspend fun importChannelBackup(
+        file: File,
+        onStep: ((RestoreStep) -> Unit)? = null
+    ): Result<ChannelRestoreOutcome> = withContext(Dispatchers.IO) {
         runCatching {
             core.nodeMutex.withLock {
                 val mnemonic = core.seedOrNull()
@@ -155,8 +230,11 @@ internal class BackupLayer(
                 core.update { it.copy(busy = "Opening channel backup") }
                 val archive = decryptToScratch(mnemonic, file)
                 try {
+                    onStep?.invoke(RestoreStep.OPENED)
                     val manifest = archive.inputStream().use { ChannelBackup.readManifest(it) }
+                    onStep?.invoke(RestoreStep.READ)
                     val network = ChainNetwork.fromId(manifest.network)
+                    val formatVersion = file.inputStream().use { ChannelBackup.formatOf(it) }
                     // Decided here as well as on the screen: a backup of another chain or of
                     // another wallet is refused even if the sheet that opened it was wrong,
                     // and the sheet's own warning is what the user actually reads.
@@ -165,11 +243,14 @@ internal class BackupLayer(
                         networkId = core.prefs.network.id,
                         nodeId = core.snapshot.nodeId.ifBlank { core.prefs.lastNodeId(core.prefs.network) },
                         nowEpochSecs = System.currentTimeMillis() / 1000L,
-                        formatVersion = file.inputStream().use { ChannelBackup.formatOf(it) }
+                        formatVersion = formatVersion
                     )
                     if (!review.canRestore) throw IllegalStateException(review.problems.first())
+                    onStep?.invoke(RestoreStep.CHECKED)
 
-                    runtime.stopNodeLocked(keepState = false)
+                    // Kept in the clear for the swap below: if the node refuses the store
+                    // the backup carries, this directory is what is put back.
+                    runtime.stopNodeLocked(keepState = false, seal = false)
                     val dir = core.networkDir(network)
                     val stamp = System.currentTimeMillis()
                     // The chain is in the name, so a start on any chain can tell which store
@@ -186,11 +267,21 @@ internal class BackupLayer(
                         }
                     } catch (t: Throwable) {
                         // Nothing was committed: the backup itself could not be written over
-                        // the store that was here, so put that store back.
+                        // the store that was here, so put that store back. A sealed copy left
+                        // from the stop is dropped as well - the plaintext that is here now is
+                        // the store, and leaving the container would make the next start
+                        // prefer the state it holds over the one just put back.
                         incoming.deleteRecursively()
-                        if (!dir.exists() && previous.exists()) previous.renameTo(dir)
+                        if (!dir.exists() && previous.exists()) {
+                            previous.renameTo(dir)
+                            core.storeVault.discardSealed(network.id)
+                        }
                         throw t
                     }
+                    // The restored store is the wallet's store now: the container written when
+                    // the node stopped belongs to the store this replaced.
+                    core.storeVault.discardSealed(network.id)
+                    onStep?.invoke(RestoreStep.REPLACED)
 
                     // From here the restored data is the wallet's store. Only a failure that
                     // points at that data itself puts the previous store back.
@@ -198,39 +289,75 @@ internal class BackupLayer(
                     if (startFailure != null) {
                         if (EsploraFallback.isChainSourceFailure(startFailure)) {
                             previous.deleteRecursively()
-                            throw IllegalStateException(
-                                "The channel backup was restored, but the node could not start yet: " +
-                                    "${core.describe(startFailure)} Your restored data is in place - start the " +
-                                    "node again when the connection is back."
-                            )
+                            // The data is in place and the node can start later; the sheet
+                            // says exactly that instead of reporting a restore that failed.
+                            recordRestoredBackup(manifest, file, formatVersion)
+                            return@withLock ChannelRestoreOutcome(manifest, startFailure)
                         }
                         // The node refused the store the backup carried: keep the one that was
                         // here rather than leaving a wallet that cannot open its own data.
                         runtime.stopNodeLocked(keepState = false)
                         dir.deleteRecursively()
                         if (previous.exists()) previous.renameTo(dir)
+                        core.storeVault.discardSealed(network.id)
                         runtime.startNodeLocked(mnemonic)
                         throw IllegalStateException(
                             "The node could not start from this backup. The data that was on this phone was kept."
                         )
                     }
                     previous.deleteRecursively()
-                    // The store now holds the state the file carried, so the age Settings shows
-                    // is the backup's, not the moment it was restored.
-                    core.prefs.recordChannelBackup(manifest.createdAtEpochSecs, manifest.channelCount)
-                    core.update {
-                        it.copy(
-                            lastChannelBackupEpochSecs = manifest.createdAtEpochSecs,
-                            lastChannelBackupChannels = manifest.channelCount
-                        )
-                    }
+                    onStep?.invoke(RestoreStep.STARTED)
+                    recordRestoredBackup(manifest, file, formatVersion)
                     core.say("Channel backup restored")
-                    manifest
+                    ChannelRestoreOutcome(manifest)
                 } finally {
                     wipeAndDelete(archive)
                     core.update { it.copy(busy = null) }
                 }
             }
+        }
+    }
+
+    /**
+     * Remembers a restore as the wallet's newest backup.
+     *
+     * The store now holds the state the file carried, so the age the card shows is the
+     * backup's, not the moment it was restored. A file written in an older format is marked:
+     * its key came from a cheaper derivation, and the card keeps asking for a fresh file
+     * until one is saved.
+     */
+    private fun recordRestoredBackup(manifest: BackupManifest, file: File, formatVersion: Int?) {
+        val sha256 = runCatching {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+                buffer.fill(0)
+            }
+            hex(digest.digest())
+        }.getOrNull()
+        core.prefs.recordChannelBackup(
+            manifest.createdAtEpochSecs,
+            manifest.channelCount,
+            sha256,
+            runCatching { file.length() }.getOrDefault(0L)
+        )
+        val legacy = formatVersion != null && formatVersion < ChannelBackup.FORMAT_VERSION
+        core.prefs.restoredLegacyFormat = legacy
+        core.update {
+            it.copy(
+                lastChannelBackupEpochSecs = manifest.createdAtEpochSecs,
+                lastChannelBackupChannels = manifest.channelCount,
+                lastChannelBackupSha256 = sha256,
+                lastChannelBackupBytes = runCatching { file.length() }.getOrDefault(0L),
+                lastBackupFailed = false,
+                lastBackupError = null,
+                restoredLegacyFormat = legacy
+            )
         }
     }
 
@@ -270,6 +397,11 @@ internal class BackupLayer(
     companion object {
         /** Where sealed exports wait for the share sheet or the file picker. */
         const val BACKUP_DIR = "backups"
+
+        /** A byte array as lowercase hex, for a hash the card shows. */
+        fun hex(bytes: ByteArray): String = buildString(bytes.size * 2) {
+            bytes.forEach { append(String.format(Locale.US, "%02x", it.toInt() and 0xFF)) }
+        }
 
         /**
          * Overwrites [file] with zeros and deletes it.

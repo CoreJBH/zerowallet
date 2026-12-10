@@ -63,6 +63,7 @@ class AuthorizeCallSiteTest {
         // work happens inside that answer rather than before it.
         val expected = mapOf(
             "ui/sheets/SettingsSheet.kt" to 3,
+            "ui/sheets/ChannelRestoreSheet.kt" to 1,
             "ui/sheets/ChannelsSheet.kt" to 2,
             "ui/sheets/SendSheet.kt" to 1,
             "ui/WalletApp.kt" to 3

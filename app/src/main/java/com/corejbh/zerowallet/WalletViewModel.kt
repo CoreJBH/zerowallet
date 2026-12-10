@@ -1,13 +1,16 @@
 package com.corejbh.zerowallet
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import com.corejbh.zerowallet.core.AppLock
 import com.corejbh.zerowallet.core.AppLockGate
-import com.corejbh.zerowallet.core.BackupManifest
 import com.corejbh.zerowallet.core.BackupReview
+import com.corejbh.zerowallet.core.BackupTestReport
 import com.corejbh.zerowallet.core.BackupTransfer
+import com.corejbh.zerowallet.core.ChannelRestoreOutcome
+import com.corejbh.zerowallet.core.RestoreStep
 import com.corejbh.zerowallet.core.ChainNetwork
 import com.corejbh.zerowallet.core.ChannelBackupExport
 import com.corejbh.zerowallet.core.ChannelRow
@@ -205,8 +208,13 @@ class WalletViewModel(
 
     suspend fun exportChannelBackup(): Result<ChannelBackupExport> = manager.exportChannelBackup()
 
-    suspend fun importChannelBackup(file: File): Result<BackupManifest> =
-        manager.importChannelBackup(file)
+    suspend fun importChannelBackup(
+        file: File,
+        onStep: ((RestoreStep) -> Unit)? = null
+    ): Result<ChannelRestoreOutcome> = manager.importChannelBackup(file, onStep)
+
+    /** Writes a real backup into the chosen folder, reads it back and opens it again. */
+    suspend fun testChannelBackup(): Result<BackupTestReport> = manager.testChannelBackup()
 
     /** Reads a backup file's manifest without restoring it, for the confirmation. */
     suspend fun inspectChannelBackup(file: File): Result<BackupReview> =
@@ -229,6 +237,14 @@ class WalletViewModel(
     fun setLockOnOpen(enabled: Boolean) = manager.setLockOnOpen(enabled)
 
     fun setScreenProtection(enabled: Boolean) = manager.setScreenProtection(enabled)
+
+    fun setAutoBackupEnabled(enabled: Boolean) = manager.setAutoBackupEnabled(enabled)
+
+    fun setAutoBackupInterval(minutes: Int) = manager.setAutoBackupInterval(minutes)
+
+    fun setAutoBackupFolder(uri: Uri, label: String) = manager.setAutoBackupFolder(uri, label)
+
+    fun clearAutoBackupFolder() = manager.clearAutoBackupFolder()
 
     // --------------------------------------------------------------- payments
 

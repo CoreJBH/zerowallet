@@ -306,6 +306,10 @@ internal class WalletLayer(
                 val problems = mutableListOf<String>()
                 runtime.stopNodeLocked(keepState = false)
                 core.clearNodeData()
+                // The store's key goes with the store: a container left behind, or a key
+                // that could still open one kept elsewhere, is the wallet's channel state.
+                core.storeVault.deleteAllContainers()
+                core.storeKeys.delete()
                 if (core.nodeDataRemains()) {
                     problems += "the node data could not be deleted"
                 }

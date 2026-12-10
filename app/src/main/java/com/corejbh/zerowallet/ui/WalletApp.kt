@@ -40,6 +40,7 @@ import com.corejbh.zerowallet.ui.screens.SetupScreen
 import com.corejbh.zerowallet.ui.screens.SPLASH_VISIBLE_MILLIS
 import com.corejbh.zerowallet.ui.screens.SplashOverlay
 import com.corejbh.zerowallet.ui.sheets.BackupSheet
+import com.corejbh.zerowallet.ui.sheets.ChannelRestoreSheet
 import com.corejbh.zerowallet.ui.sheets.ChannelsSheet
 import com.corejbh.zerowallet.ui.sheets.ReceiveSheet
 import com.corejbh.zerowallet.ui.sheets.SendSheet
@@ -51,7 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
-private enum class ActiveSheet { NONE, SETTINGS, SEND, RECEIVE, CHANNELS }
+private enum class ActiveSheet { NONE, SETTINGS, RESTORE, SEND, RECEIVE, CHANNELS }
 
 private enum class ScanPurpose { SEND, PEER }
 
@@ -90,6 +91,11 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
     val lockedBySeed = state.seedLocked
 
     var sheet by remember { mutableStateOf(ActiveSheet.NONE) }
+    // Opening Settings from the home backup strip scrolls that sheet to the backup card.
+    var backupFocus by remember { mutableStateOf(false) }
+    // A wallet restored from its phrase is a phone that may have had channels: the steps
+    // after the phrase are exactly where a lost-phone restore continues.
+    var offerChannelRestore by remember { mutableStateOf(false) }
     // The splash is an overlay over a wallet that is already composing: nothing waits for it,
     // and it is remembered across a rotation so turning the phone does not replay it.
     var splashVisible by rememberSaveable { mutableStateOf(true) }
@@ -386,12 +392,18 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
                     backupWords = words
                     backupVerify = true
                 },
-                onRestore = { phrase -> withSealAuthenticationResult { vm.restoreWallet(phrase) } }
+                onRestore = { phrase ->
+                    withSealAuthenticationResult { vm.restoreWallet(phrase) }
+                        .onSuccess { offerChannelRestore = true }
+                }
             )
         } else {
             HomeScreen(
                 state = state,
-                onMenu = { sheet = ActiveSheet.SETTINGS },
+                onMenu = {
+                    backupFocus = false
+                    sheet = ActiveSheet.SETTINGS
+                },
                 onRefresh = { vm.refresh() },
                 onRestart = { vm.restartNode() },
                 onScan = {
@@ -403,7 +415,11 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
                     sheet = ActiveSheet.SEND
                 },
                 onReceive = { sheet = ActiveSheet.RECEIVE },
-                onChannels = { sheet = ActiveSheet.CHANNELS }
+                onChannels = { sheet = ActiveSheet.CHANNELS },
+                onBackup = {
+                    backupFocus = true
+                    sheet = ActiveSheet.SETTINGS
+                }
             )
         }
 
@@ -450,6 +466,20 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
                     backupVerify = !state.backedUp
                 }
             },
+            onOpenRestore = {
+                backupFocus = false
+                sheet = ActiveSheet.RESTORE
+            },
+            authorization = authorization,
+            focusBackup = backupFocus,
+            onClose = {
+                backupFocus = false
+                sheet = ActiveSheet.NONE
+            }
+        )
+        ActiveSheet.RESTORE -> ChannelRestoreSheet(
+            vm = vm,
+            state = state,
             authorization = authorization,
             onClose = { sheet = ActiveSheet.NONE }
         )
@@ -500,6 +530,40 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
             requireVerification = backupVerify,
             onConfirmed = { vm.confirmBackup() },
             onDismiss = { backupWords = null }
+        )
+    }
+
+    // The phrase is back on the phone; the channels are not. Asked once, right after a
+    // restore, because that is the screen a lost phone comes back to.
+    if (offerChannelRestore) {
+        AlertDialog(
+            onDismissRequest = { offerChannelRestore = false },
+            containerColor = Pal.SurfaceElevated,
+            titleContentColor = Pal.TextPrimary,
+            textContentColor = Pal.TextSecondary,
+            title = { Text("Restore a channel backup too?") },
+            text = {
+                Text(
+                    "Your recovery phrase brings back the on-chain wallet. Open channels are " +
+                        "not in the phrase: if you saved a channel backup (.zwbackup), this " +
+                        "is where it goes. Its 12 or 24 words are the same ones you just used.",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    offerChannelRestore = false
+                    sheet = ActiveSheet.RESTORE
+                }) {
+                    Text("Choose file", color = Pal.AccentBright)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { offerChannelRestore = false }) {
+                    Text("Not now", color = Pal.TextSecondary)
+                }
+            }
         )
     }
 

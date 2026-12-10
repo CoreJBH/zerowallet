@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.corejbh.zerowallet.core.ChainNetwork
+import com.corejbh.zerowallet.core.ChannelBackupStatus
 import com.corejbh.zerowallet.core.Fmt
 import com.corejbh.zerowallet.core.PaymentRow
 import com.corejbh.zerowallet.core.SecureStore
@@ -57,6 +58,7 @@ import com.corejbh.zerowallet.ui.components.RefreshGlyph
 import com.corejbh.zerowallet.ui.components.ScanGlyph
 import com.corejbh.zerowallet.ui.components.SectionLabel
 import com.corejbh.zerowallet.ui.components.fiatText
+import com.corejbh.zerowallet.ui.sheets.BackupStrip
 import com.corejbh.zerowallet.ui.theme.Grad
 import com.corejbh.zerowallet.ui.theme.Pal
 import com.corejbh.zerowallet.ui.theme.navyCanvas
@@ -70,7 +72,8 @@ fun HomeScreen(
     onScan: () -> Unit,
     onSend: () -> Unit,
     onReceive: () -> Unit,
-    onChannels: () -> Unit
+    onChannels: () -> Unit,
+    onBackup: () -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
     var dismissedError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -132,6 +135,17 @@ fun HomeScreen(
                 expanded = expanded,
                 onToggle = { expanded = !expanded }
             )
+        }
+
+        // One line, only when there is something to say: a backup a day old or more, one
+        // that failed, or channels the last file never saw. A home screen that is up to date
+        // stays quiet.
+        val backupLine = ChannelBackupStatus.homeLine(state, System.currentTimeMillis() / 1_000L)
+        if (backupLine != null) {
+            item {
+                Spacer(Modifier.height(14.dp))
+                BackupStrip(text = backupLine, onBackUp = onBackup)
+            }
         }
 
         item { Spacer(Modifier.height(28.dp)) }

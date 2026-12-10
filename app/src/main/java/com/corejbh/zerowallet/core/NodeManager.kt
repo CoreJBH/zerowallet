@@ -1,6 +1,7 @@
 package com.corejbh.zerowallet.core
 
 import android.content.Context
+import android.net.Uri
 import java.io.File
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,14 @@ class NodeManager(context: Context) {
     private val wallet = WalletLayer(core, runtime)
     private val backup = BackupLayer(core, runtime)
     private val payments = PaymentLayer(core)
+    private val folder = AutoBackupFolder(context.applicationContext)
+    private val autoBackup = AutoBackup(core, backup, folder)
+
+    init {
+        // A channel that moved is what an automatic save waits for; the runtime raises it
+        // and the backup layer decides whether the interval and the daily limit allow one.
+        core.onChannelStoreChanged = { autoBackup.onChannelsChanged() }
+    }
 
     val state: StateFlow<WalletState> = core.state
     val messages: SharedFlow<String> = core.messages
@@ -44,7 +53,10 @@ class NodeManager(context: Context) {
     // ------------------------------------------------------------- wallet
 
     /** Reads the saved settings once and starts the stored wallet's node. */
-    fun bootstrap() = wallet.bootstrap()
+    fun bootstrap() {
+        wallet.bootstrap()
+        autoBackup.sync()
+    }
 
     /**
      * Called when the wallet comes back to the screen: brings a dead node back, or resyncs
@@ -52,8 +64,14 @@ class NodeManager(context: Context) {
      */
     fun onAppForeground() = runtime.onAppForeground()
 
-    /** Called when the app leaves the screen: the price loop stops, the node keeps running. */
-    fun onAppBackground() = runtime.onAppBackground()
+    /**
+     * Called when the app leaves the screen: the price loop stops and the node keeps running,
+     * but an automatic backup gets its last chance of this session to run.
+     */
+    fun onAppBackground() {
+        runtime.onAppBackground()
+        autoBackup.onBackground()
+    }
 
     /** Creates a wallet and returns its words; the node starts behind it. */
     suspend fun createWallet(wordCount: Int = 12): String = wallet.createWallet(wordCount)
@@ -100,6 +118,16 @@ class NodeManager(context: Context) {
 
     fun setScreenProtection(enabled: Boolean) = runtime.setScreenProtection(enabled)
 
+    // -------------------------------------------------- automatic channel backups
+
+    fun setAutoBackupEnabled(enabled: Boolean) = autoBackup.setEnabled(enabled)
+
+    fun setAutoBackupInterval(minutes: Int) = autoBackup.setIntervalMinutes(minutes)
+
+    fun setAutoBackupFolder(uri: Uri, label: String) = autoBackup.setFolder(uri, label)
+
+    fun clearAutoBackupFolder() = autoBackup.clearFolder()
+
     // ------------------------------------------------------------- backup
 
     /** Packs the node store into a sealed `.zwbackup` file under the app's cache. */
@@ -109,9 +137,17 @@ class NodeManager(context: Context) {
     suspend fun inspectChannelBackup(file: File): Result<BackupReview> =
         backup.inspectChannelBackup(file)
 
-    /** Replaces this device's node store with the one inside [file]. */
-    suspend fun importChannelBackup(file: File): Result<BackupManifest> =
-        backup.importChannelBackup(file)
+    /**
+     * Replaces this device's node store with the one inside [file], reporting each step so
+     * the restore sheet can show a checklist that reflects what really happened.
+     */
+    suspend fun importChannelBackup(
+        file: File,
+        onStep: ((RestoreStep) -> Unit)? = null
+    ): Result<ChannelRestoreOutcome> = backup.importChannelBackup(file, onStep)
+
+    /** Writes a real backup into the folder, reads it back, and opens it again. */
+    suspend fun testChannelBackup(): Result<BackupTestReport> = autoBackup.test()
 
     // ------------------------------------------------------------ payments
 
