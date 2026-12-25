@@ -69,8 +69,8 @@ private enum class StepState { PENDING, ACTIVE, DONE, FAILED }
  * Two things are said out loud and not softened. The file cannot be opened without the same
  * 12 or 24 words, so this is not a way back into a wallet whose phrase is gone. And the app
  * cannot know whether the file is the newest state of the channels: the node signs new states
- * constantly, so a file from yesterday force-closes what moved since. The user has to
- * acknowledge that before the restore is offered.
+ * constantly, and a state one payment too old can cost a channel's whole balance. The user
+ * has to acknowledge that before the restore is offered.
  */
 @Composable
 internal fun ChannelRestoreSheet(
@@ -310,8 +310,9 @@ private fun RestoreReview(
         Spacer(Modifier.height(12.dp))
         Text(
             "This app cannot know whether this file is the newest state of your channels. " +
-                "Every payment after it was saved makes it older, and restoring an older " +
-                "state force-closes the channels that moved since.",
+                "One payment after it was saved is enough to make it out of date, and with an " +
+                "out-of-date state you can lose the whole balance of that channel. Restore it " +
+                "only if the phone it came from is lost or its data is gone.",
             color = Pal.Warning,
             fontSize = 12.sp,
             lineHeight = 17.sp
@@ -344,8 +345,8 @@ private fun RestoreReview(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "I understand that restoring an older state can force-close channels that " +
-                        "changed since, and that this app cannot tell how old this file is.",
+                    "I understand that I can lose the whole balance of a channel that changed " +
+                        "since this file was saved, and that this app cannot tell if one did.",
                     color = Pal.TextPrimary,
                     fontSize = 12.sp,
                     lineHeight = 16.sp

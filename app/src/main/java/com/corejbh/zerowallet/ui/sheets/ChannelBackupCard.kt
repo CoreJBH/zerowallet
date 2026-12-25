@@ -165,8 +165,9 @@ internal fun ChannelBackupCard(
             Spacer(Modifier.height(10.dp))
             Text(
                 "A backup only knows the channel states it saw. Every payment after it makes " +
-                    "the file older than the channel, and an old snapshot force-closes the " +
-                    "channels that moved when it is restored.",
+                    "the file older than the channel. Restoring an old one can cost the whole " +
+                    "balance of a channel that moved, so save a new one after each payment you " +
+                    "would not want to lose, and restore only when this phone's data is gone.",
                 color = Pal.TextTertiary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp

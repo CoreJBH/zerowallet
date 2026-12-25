@@ -464,31 +464,37 @@ Compose UI  ──  WalletViewModel (lock state machine)  ──  NodeManager (f
   this phone (`ldk-node` storage). There is no hosted SCB or VSS service: the phone only
   writes a channel backup when the user saves one (Settings, encrypted with the phrase), and
   nobody recovers it for them. Without such a file a lost phone loses the funds in open
-  channels. A backup is a snapshot too, so a channel that changed after it was saved may close
-  when restored. ldk-node 0.7.0 exposes no Static Channel Backup export (`Node` has no
+  channels. A backup is a snapshot too, and one payment after it was saved makes it out of
+  date. **Restoring an out-of-date backup can lose the whole balance of a channel**: a force
+  close from it broadcasts a cancelled state, which Lightning lets the peer punish by taking
+  everything. If the peer proves first that this phone is behind, LDK stops the app instead,
+  and it stops again at each start; the way out is asking that peer to close the channel. So
+  restore a channel backup only when the phone it came from is lost or its data is gone, and
+  never force-close right after. ldk-node 0.7.0 exposes no Static Channel Backup export (`Node` has no
   `export_channel_backup`, only `exportPathfindingScores`), so there is nothing smaller and
   safer to write: the store is the whole channel state or nothing, and a restore replaces it
   in place. The restore confirmation therefore opens the file first and shows the date it was
   made, how old that is, the chain, the channel count and the wallet's node id, refuses a file
   from another chain or another wallet, asks the user to acknowledge that an older state
-  force-closes the channels that moved before the Restore button becomes available, and names
+  can cost the whole balance of a channel that moved before the Restore button becomes available, and names
   a file written in an older backup format (v1 or v2, whose key is derived more cheaply) with
   the advice to save a fresh backup once it has been restored. A restore interrupted between
   moving the old store aside and putting the new one in place is put back on the next start,
   so an interrupted import cannot leave a wallet that opens empty with its store on disk. Settings
   also shows how old the last backup from this phone is, because a snapshot nobody refreshed
-  is the one that costs a force-close. Keep channel amounts small. Restoring a backup replaces the node data in place and
+  is the one that costs a channel. Keep channel amounts small. Restoring a backup replaces the node data in place and
   keeps it: if the node cannot start afterwards because the chain source is unreachable, the
   restored data stays and the node is started again when the connection is back, rather than
   the restore being rolled back over a network problem. Only a backup that cannot be read or
   written, or that the node refuses to open, puts the previous data back.
-- **The node store is not encrypted at rest.** `files/ldk-node/<network>/` is what ldk-node
-  0.7.0 writes, and it has no encrypted-store option: the channel monitors sit in plain SQLite
-  files while the app runs. The app's private storage, `allowBackup="false"` and Android's
-  file-based encryption keep them from other apps and from a phone that is off or locked, but
-  a rooted or unlocked phone hands over the channel balance. [docs/at-rest.md](docs/at-rest.md)
-  lists the options that were considered (an idle stop, encrypting the directory, a separate
-  process) and what each actually buys, so the boundary is stated rather than implied.
+- **The node store is plain files while the node runs.** ldk-node 0.7.0 has no encrypted-store
+  option: the channel monitors sit in plain SQLite files under `files/ldk-node/<network>/` for
+  as long as the node is up. Since 1.3.1 every stop seals them into one container under a
+  Keystore key, but a process that is killed rather than stopped leaves them plain until the
+  next stop. The app's private storage, `allowBackup="false"` and Android's file-based
+  encryption keep them from other apps and from a phone that is off, but a rooted phone, or
+  code running as this app, reaches the channel balance. [docs/at-rest.md](docs/at-rest.md)
+  says what the seal does and does not buy.
 - Channel funds need an on-chain reserve (about 1% of channel size) plus funding fees, and
   closing a channel costs an on-chain transaction.
 - Testnet4 is not exposed by ldk-node 0.7.0, so Testnet3 is the test network offered.

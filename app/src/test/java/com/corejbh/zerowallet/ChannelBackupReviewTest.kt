@@ -44,13 +44,15 @@ class ChannelBackupReviewTest {
         networkId: String = "mainnet",
         currentNodeId: String = nodeId,
         nowEpochSecs: Long = now,
-        formatVersion: Int? = ChannelBackup.FORMAT_VERSION
+        formatVersion: Int? = ChannelBackup.FORMAT_VERSION,
+        channelsOnPhone: Int = 0
     ) = ChannelBackupReview.review(
         manifest,
         networkId,
         currentNodeId,
         nowEpochSecs,
-        formatVersion
+        formatVersion,
+        channelsOnPhone
     )
 
     @Test
@@ -97,10 +99,33 @@ class ChannelBackupReviewTest {
         assertTrue(result.isStale)
         val text = result.warnings.first()
         assertTrue(text, text.contains("9 days old"))
-        assertTrue(text, text.contains("force-close"))
+        assertTrue(text, text.contains("whole balance"))
         // A one-day-old file is worth saying out loud too, in the singular.
         val oneDay = review(manifest(createdAt = now - day))
         assertTrue(oneDay.warnings.first(), oneDay.warnings.first().contains("1 day old"))
+    }
+
+    @Test
+    fun noWarningPromisesThatTheFundsOfAnOldStateComeBack() {
+        // A revoked state gives the peer the whole channel, however young it is. The sheet
+        // used to say the funds return after a timelock, minus a fee.
+        listOf(manifest(createdAt = now - 9 * day), manifest(createdAt = now - 60L), manifest(createdAt = 0L))
+            .forEach { file ->
+                val text = review(file).warnings.joinToString(" ")
+                assertFalse(text, text.contains("the funds come back"))
+                assertTrue(text, text.contains("Do not force-close from this phone"))
+            }
+    }
+
+    @Test
+    fun replacingChannelsThatAreStillOnThePhoneIsTheFirstThingSaid() {
+        val first = review(channelsOnPhone = 2).warnings.first()
+        assertTrue(first, first.contains("already holds 2 open channels"))
+        assertTrue(first, first.contains("whole balance"))
+        assertTrue(review(channelsOnPhone = 1).warnings.first().contains("1 open channel."))
+        assertFalse(review().warnings.toString().contains("already holds"))
+        // Allowed all the same: a damaged store on the phone is what a backup is for.
+        assertTrue(review(channelsOnPhone = 2).canRestore)
     }
 
     @Test

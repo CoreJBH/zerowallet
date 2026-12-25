@@ -203,7 +203,8 @@ internal class BackupLayer(
                     // the node is stopped still has a wallet to be compared against.
                     nodeId = core.snapshot.nodeId.ifBlank { core.prefs.lastNodeId(core.prefs.network) },
                     nowEpochSecs = System.currentTimeMillis() / 1000L,
-                    formatVersion = file.inputStream().use { ChannelBackup.formatOf(it) }
+                    formatVersion = file.inputStream().use { ChannelBackup.formatOf(it) },
+                    channelsOnPhone = channelsOnPhone()
                 )
             } finally {
                 wipeAndDelete(archive)
@@ -254,7 +255,8 @@ internal class BackupLayer(
                         networkId = core.prefs.network.id,
                         nodeId = core.snapshot.nodeId.ifBlank { core.prefs.lastNodeId(core.prefs.network) },
                         nowEpochSecs = System.currentTimeMillis() / 1000L,
-                        formatVersion = formatVersion
+                        formatVersion = formatVersion,
+                        channelsOnPhone = channelsOnPhone()
                     )
                     if (!review.canRestore) throw IllegalStateException(review.problems.first())
                     onStep?.invoke(RestoreStep.CHECKED)
@@ -371,6 +373,10 @@ internal class BackupLayer(
             )
         }
     }
+
+    /** Channels this phone's own store holds: the live count, or the last one a node reported. */
+    private fun channelsOnPhone(): Int =
+        maxOf(core.snapshot.channels.size, core.prefs.lastKnownChannelCount(core.prefs.network))
 
     /**
      * The wallet identity a channel backup manifest should carry.

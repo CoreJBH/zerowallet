@@ -5,13 +5,21 @@ package com.corejbh.zerowallet.core
  * replace the channel data on this phone.
  *
  * The node store is a snapshot, not a Static Channel Backup: see [ChannelBackup] and the
- * README for why. A snapshot restored late is the dangerous case. Every channel state the
- * node has signed since the snapshot is newer than what the file holds, and Lightning's
- * remedy for an out-of-date state is to force-close the channel and let the honest party
- * sweep its balance after a timelock. That is not a theft - the counterparty cannot take the
- * balance it does not own - but it is a channel closed by surprise, for a fee, and with the
- * funds locked for hours or days. A very old state, one from before the channel was last
- * co-signed in a way the counterparty remembers differently, is where a penalty can bite.
+ * README for why. A snapshot restored late is the dangerous case. Every payment revokes the
+ * channel state before it, and this node cannot tell that the state in the file has been
+ * revoked. Two things can follow:
+ *
+ * - The peer proves this side is behind before anything is broadcast. rust-lightning 0.2 then
+ *   refuses to go on by panicking (`ChannelContext::channel_reestablish`, "We have fallen
+ *   behind"), and ldk-node's Android library is built with `panic = "abort"`: the app closes,
+ *   and closes again at each start that reaches that peer. The coins are only released when
+ *   the *peer* closes the channel.
+ * - The old state is broadcast - a force close from this phone while the peer is offline is
+ *   enough. That is a revoked commitment, and Lightning's penalty gives the peer the *whole*
+ *   channel balance. How old the state is does not matter: one payment is enough.
+ *
+ * So one payment after the backup is the line, not a number of days, and the age is only a
+ * hint. It is never described as a channel that merely closes with its funds coming back.
  *
  * So the decision is not left to a single "Restore?" tap. This class decides it from the
  * manifest: a backup of another chain or of another wallet is refused outright, and the age
@@ -50,13 +58,16 @@ object ChannelBackupReview {
      * @param nowEpochSecs the current time, so the age is testable.
      * @param formatVersion the file's own format ([ChannelBackup.formatOf]), or null when the
      *   caller did not read it; an older one is called out with what to do about it.
+     * @param channelsOnPhone how many channels this phone's own store holds now. Its state is
+     *   newer than any file, so replacing it is called out first.
      */
     fun review(
         manifest: BackupManifest,
         networkId: String,
         nodeId: String,
         nowEpochSecs: Long,
-        formatVersion: Int? = null
+        formatVersion: Int? = null,
+        channelsOnPhone: Int = 0
     ): BackupReview {
         val problems = ArrayList<String>()
         val warnings = ArrayList<String>()
@@ -79,6 +90,13 @@ object ChannelBackupReview {
                 "it would not bring them back."
         }
 
+        if (channelsOnPhone > 0) {
+            val channels = if (channelsOnPhone == 1) "1 open channel" else "$channelsOnPhone open channels"
+            warnings += "This phone already holds $channels. Its data is newer than any backup " +
+                "file. Restoring replaces it with an older state and can cost the whole balance " +
+                "of those channels. Do this only if the data on this phone is damaged."
+        }
+
         val ageDays = if (manifest.createdAtEpochSecs <= 0L) {
             0L
         } else {
@@ -90,10 +108,8 @@ object ChannelBackupReview {
                 "against your channels' latest state."
         } else if (ageDays >= STALE_AFTER_DAYS) {
             warnings += "This backup is $ageDays ${if (ageDays == 1L) "day" else "days"} old. " +
-                "The node keeps changing its channel state, and the state in this file is older " +
-                "than the latest one every time a payment moves. Restoring an older state makes " +
-                "the phone force-close channels that changed since: the funds come back after a " +
-                "timelock, minus the closing fee, and an old enough state can cost a penalty."
+                "If even one payment moved through a channel since then, this file holds a state " +
+                "that was cancelled. Using it can cost the whole balance of that channel."
         }
 
         val olderFormat = formatVersion?.takeIf { it < ChannelBackup.FORMAT_VERSION }
@@ -108,6 +124,10 @@ object ChannelBackupReview {
             warnings += "This backup holds no open channels. Restoring it replaces the channel " +
                 "data with an empty set."
         }
+
+        warnings += "Do not force-close from this phone after a restore. If the app keeps closing, " +
+            "the other side has a newer state: ask that peer to close the channel. Your part " +
+            "should then come back on-chain."
 
         warnings += "A channel snapshot is not a Static Channel Backup. ldk-node 0.7.0 keeps " +
             "the full channel state on this phone and offers no SCB export, so a restore is the " +
