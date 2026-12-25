@@ -132,7 +132,7 @@ internal class BackupLayer(
                     val sha256 = hex(digest.digest())
                     // Remembered so Settings can say how old the last backup is, what it held
                     // and which file it was: a snapshot nobody refreshed is the one that costs
-                    // a channel, and a file nobody can identify cannot be tested.
+                    // a force-close, and a file nobody can identify cannot be tested.
                     core.prefs.recordChannelBackup(
                         manifest.createdAtEpochSecs,
                         manifest.channelCount,
