@@ -149,8 +149,8 @@ android {
         targetSdk = 35
         // 1.3.1: the node store sealed while it is stopped, automatic channel backups that
         // run only while the wallet is open, and a restore that shows its steps.
-        versionCode = 26
-        versionName = "1.3.1"
+        versionCode = 27
+        versionName = "1.3.2"
 
         // Instrumented tests (Keystore, BiometricPrompt, FileProvider) run on a device with
         // `connectedDebugAndroidTest`; they are not part of CI, which has no device.

@@ -1,0 +1,8 @@
+1.3.2 protects open channels.
+
+- Restoring your recovery phrase no longer deletes this phone's channel data.
+- A large node store can always be opened again after it was sealed.
+- "Backup saved" appears only once the file is really saved.
+- The restore screen says plainly that an outdated channel backup can cost the whole channel balance.
+
+Installs over 1.3.1.
