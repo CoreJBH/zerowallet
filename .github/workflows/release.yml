@@ -1,0 +1,92 @@
+name: Release
+
+# One button for a release. It runs only when the owner presses "Run workflow" on main:
+#   1. every check of checks.yml, on this commit;
+#   2. sign the APK those checks built, and refuse a key other than the one the published
+#      releases were signed with;
+#   3. put the APK and SHA256SUMS.txt on a release, with the text in release-notes/.
+# By default the release is a draft that only the owner sees, so the signed file can be tried
+# on a phone first. Pressing "Publish release" there makes it public.
+#
+# Four repository secrets hold the key; tools/register-release-key.py stores them:
+#   ZEROWALLET_KEYSTORE_BASE64  ZEROWALLET_KEYSTORE_PASSWORD
+#   ZEROWALLET_KEY_ALIAS        ZEROWALLET_KEY_PASSWORD
+# Only the signing step sees them. No Gradle build and no third-party action runs in that job.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish at once, without a draft to try on a phone first
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/checks.yml
+
+  release:
+    name: Sign and put on a release
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - name: Take the APK that was just checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name zerowallet-release-unsigned --dir unsigned
+
+      - name: Sign it
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ZEROWALLET_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ZEROWALLET_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ZEROWALLET_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ZEROWALLET_KEY_PASSWORD }}
+        run: tools/sign-release.sh "$(find unsigned -name '*.apk' -print -quit)" signed
+
+      - name: Put it on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.sign.outputs.tag }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          notes="release-notes/$TAG.md"
+          test -f "$notes" || { echo "::error::$notes is missing."; exit 1; }
+          title="$(sed -n '1s/^# //p' "$notes")"
+          sed '1,2d' "$notes" > notes.md
+
+          state="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
+          if [ "$state" = false ]; then
+            echo "::error::$TAG is already published. Raise the version for a new release."
+            exit 1
+          fi
+          if [ "$state" = none ]; then
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
+          else
+            gh release edit "$TAG" --draft --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
+          fi
+          gh release upload "$TAG" signed/* --clobber
+          if [ "$PUBLISH" = true ]; then
+            gh release edit "$TAG" --draft=false --latest
+          fi
+          {
+            echo "### $title"
+            gh release view "$TAG" --json url,isDraft --jq '(if .isDraft then "Draft, visible to the owner only: " else "Published: " end) + .url'
+            echo '```'; cat signed/SHA256SUMS.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
