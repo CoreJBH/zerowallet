@@ -5,9 +5,10 @@ name: Checks
 on:
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -46,6 +47,25 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      # The release key is not here, so the signing is rehearsed with a key made for this run:
+      # it has to be refused as a stranger first, and to work once it is the expected one.
+      - name: Rehearse the signing with a throwaway key
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          key="$RUNNER_TEMP/rehearsal.p12"
+          export KEYSTORE_PASSWORD=rehearsal KEY_PASSWORD=rehearsal KEY_ALIAS=rehearsal
+          keytool -genkeypair -keystore "$key" -storetype PKCS12 -alias "$KEY_ALIAS" \
+            -storepass "$KEYSTORE_PASSWORD" -keyalg RSA -keysize 2048 -validity 2 -dname CN=rehearsal
+          export KEYSTORE_BASE64="$(base64 -w0 "$key")"
+          if tools/sign-release.sh "$apk" "$RUNNER_TEMP/refused" > refused.txt 2>&1; then
+            echo "::error::A stranger's key was accepted."; exit 1
+          fi
+          grep "This is not the release key" refused.txt | sed 's/^::error:://'
+          EXPECTED_SIGNER="$(keytool -exportcert -keystore "$key" -alias "$KEY_ALIAS" \
+            -storepass "$KEYSTORE_PASSWORD" | sha256sum | cut -d' ' -f1)" \
+            tools/sign-release.sh "$apk" "$RUNNER_TEMP/rehearsed"
 
       - name: Keep the reports of a failed run
         if: failure()
