@@ -77,7 +77,7 @@ class NodeManager(context: Context) {
     suspend fun createWallet(wordCount: Int = 12): String = wallet.createWallet(wordCount)
 
     /** Replaces this device's wallet with the one [mnemonic] belongs to. */
-    suspend fun restoreWallet(mnemonic: String): Result<Unit> = wallet.restoreWallet(mnemonic)
+    suspend fun restoreWallet(mnemonic: String): Result<WalletRestored> = wallet.restoreWallet(mnemonic)
 
     /**
      * The recovery phrase, opened from the Keystore for this call only.

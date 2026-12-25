@@ -14,6 +14,7 @@ import com.corejbh.zerowallet.core.RestoreStep
 import com.corejbh.zerowallet.core.ChainNetwork
 import com.corejbh.zerowallet.core.ChannelBackupExport
 import com.corejbh.zerowallet.core.ChannelRow
+import com.corejbh.zerowallet.core.WalletRestored
 import com.corejbh.zerowallet.core.FeePriority
 import com.corejbh.zerowallet.core.InvoiceResult
 import com.corejbh.zerowallet.core.PaymentInput
@@ -191,7 +192,7 @@ class WalletViewModel(
     /** Called after the device-lock prompt succeeded: opens the wallet and starts its node. */
     fun unlockSeed() = manager.unlockSeed()
 
-    suspend fun restoreWallet(mnemonic: String): Result<Unit> = manager.restoreWallet(mnemonic)
+    suspend fun restoreWallet(mnemonic: String): Result<WalletRestored> = manager.restoreWallet(mnemonic)
 
     /** Opens the phrase from the Keystore for this call; nothing about it is kept. */
     fun revealSeed(): String? = manager.revealSeed()
