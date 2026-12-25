@@ -451,6 +451,13 @@ Compose UI  ──  WalletViewModel (lock state machine)  ──  NodeManager (f
 
 ## Known limits
 
+- **Restoring a phrase never deletes channel data.** The node store on this phone is compared
+  with the restored phrase by node id: this wallet's own store is kept and the node starts on
+  it, another wallet's store is set aside, sealed, under that wallet's node id and put back if
+  its phrase is restored here again. A channel backup is offered only when this wallet has no
+  channel data on the phone, because the backup is older than the store. Wiping the wallet
+  deletes everything, including what was set aside. A store that was set aside and then used
+  on another phone in the meantime is out of date and carries the same risk as an old backup.
 - **A recovery phrase restores on-chain bitcoin, not open channels.** Channel state lives on
   this phone (`ldk-node` storage). There is no hosted SCB or VSS service: the phone only
   writes a channel backup when the user saves one (Settings, encrypted with the phrase), and

@@ -225,6 +225,14 @@ class Prefs internal constructor(
         editor.apply()
     }
 
+    /** Forgets who the store on [network] belonged to, once that store is no longer there. */
+    fun forgetNodeIdentity(network: ChainNetwork) {
+        prefs.edit()
+            .remove(KEY_LAST_NODE_ID + network.id)
+            .remove(KEY_LAST_CHANNEL_COUNT + network.id)
+            .apply()
+    }
+
     /** A new phrase is a different wallet: the identity of the old one does not carry over. */
     fun forgetNodeIdentity() {
         val editor = prefs.edit()

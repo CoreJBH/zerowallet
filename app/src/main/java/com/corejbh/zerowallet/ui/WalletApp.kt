@@ -394,7 +394,10 @@ fun WalletApp(vm: WalletViewModel = viewModel()) {
                 },
                 onRestore = { phrase ->
                     withSealAuthenticationResult { vm.restoreWallet(phrase) }
-                        .onSuccess { offerChannelRestore = true }
+                        // A backup is older than the store on this phone, and putting it over
+                        // live channels is how a balance is lost. So it is only offered when
+                        // this wallet has no channel data here.
+                        .onSuccess { offerChannelRestore = !it.channelDataOnPhone }
                 }
             )
         } else {

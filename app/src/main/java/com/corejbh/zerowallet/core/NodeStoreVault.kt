@@ -207,6 +207,69 @@ internal class NodeStoreVault(
         }
     }
 
+    // ------------------------------------------------------ another wallet's store
+
+    /** True when [networkId] holds a store: sealed, open, or displaced by an interrupted import. */
+    fun hasStore(networkId: String): Boolean =
+        isSealed(networkId) || holdsFiles(storeDir(networkId)) || displaced(networkId).isNotEmpty()
+
+    /**
+     * Moves [networkId]'s store out of the node's way without deleting it, under the node id
+     * it belongs to, so [putBack] can find it if that wallet is restored here again.
+     *
+     * It is sealed first when it can be. A store that will not seal is moved as it is: another
+     * wallet's channels in the clear, readable to this app only, are better than none.
+     *
+     * @return false when it could not be moved; the store is then where it was.
+     */
+    fun setAside(networkId: String, owner: String, stamp: Long): Boolean {
+        val kept = "$KEPT_PREFIX-$networkId-${owner.lowercase()}-$stamp"
+        val container = sealedFile(networkId)
+        val live = storeDir(networkId)
+        // Beside a complete container, the directory is only what an interrupted seal left.
+        if (container.isFile) deleteTree(live) else if (holdsFiles(live)) seal(networkId)
+        val older = displaced(networkId)
+        val moved = when {
+            container.isFile -> container.renameTo(File(root, kept + CONTAINER_SUFFIX))
+            holdsFiles(live) -> live.renameTo(File(root, kept))
+            // An import died between its two renames: its displaced folder is the store.
+            older.isNotEmpty() -> older.last().renameTo(File(root, kept))
+            else -> true
+        }
+        if (!moved) return false
+        // What an earlier import displaced belongs to the same wallet. Left under its own name
+        // the next start would take it for the new wallet's interrupted import and open it.
+        return displaced(networkId).withIndex().all { (index, folder) ->
+            folder.renameTo(File(root, "$kept$OLDER_MARK$index"))
+        }
+    }
+
+    /**
+     * Puts the newest store set aside for [owner] back as [networkId]'s store.
+     *
+     * Does nothing while the chain has a store of its own.
+     */
+    fun putBack(networkId: String, owner: String): Boolean {
+        if (owner.isBlank() || hasStore(networkId)) return false
+        val prefix = "$KEPT_PREFIX-$networkId-${owner.lowercase()}-"
+        val kept = root.listFiles().orEmpty()
+            .filter { it.name.startsWith(prefix) && !it.name.contains(OLDER_MARK) }
+            .maxByOrNull { it.name.removePrefix(prefix).removeSuffix(CONTAINER_SUFFIX).toLongOrNull() ?: -1L }
+            ?: return false
+        if (kept.isFile) return kept.renameTo(sealedFile(networkId))
+        deleteTree(storeDir(networkId))
+        return kept.renameTo(storeDir(networkId))
+    }
+
+    /** Folders an import displaced and never cleaned up, oldest first. */
+    private fun displaced(networkId: String): List<File> =
+        root.listFiles().orEmpty()
+            .filter { it.isDirectory && NodeDirs.isPrevious(it.name, networkId) }
+            .sortedBy { it.name }
+
+    private fun holdsFiles(directory: File): Boolean =
+        directory.isDirectory && directory.walkTopDown().any { it.isFile }
+
     // ------------------------------------------------------------------ internals
 
     private class Header(val bytes: ByteArray, val iv: ByteArray)
@@ -313,5 +376,11 @@ internal class NodeStoreVault(
 
         /** The suffix of the directory an open unpacks into before the swap. */
         const val STAGING_SUFFIX = ".unseal"
+
+        /** The start of the name of a store set aside for the wallet it belongs to. */
+        const val KEPT_PREFIX = "kept"
+
+        /** Marks an older copy set aside along with a store; it is never put back by itself. */
+        private const val OLDER_MARK = "-older-"
     }
 }

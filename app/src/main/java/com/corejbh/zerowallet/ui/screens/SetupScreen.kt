@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.corejbh.zerowallet.core.Bip39
 import com.corejbh.zerowallet.core.SeedEntry
+import com.corejbh.zerowallet.core.WalletRestored
 import com.corejbh.zerowallet.ui.components.Banner
 import com.corejbh.zerowallet.ui.components.BoltGlyph
 import com.corejbh.zerowallet.ui.components.GhostButton
@@ -85,7 +86,7 @@ fun SetupScreen(
     /** Why the stored wallet could not be opened, when [unlockError] is set. */
     unlockMessage: String? = null,
     onCreate: suspend (Int) -> Unit,
-    onRestore: suspend (String) -> Result<Unit>
+    onRestore: suspend (String) -> Result<WalletRestored>
 ) {
     var mode by remember { mutableStateOf(if (unlockError) 1 else 0) }
     var createWordCount by remember { mutableStateOf(12) }
@@ -278,8 +279,9 @@ fun SetupScreen(
 
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "Open channels are not part of the phrase. If you saved a channel backup, pick the " +
-                        "file in Settings, under Lightning channel backup, once the wallet is open.",
+                    "Open channels are not part of the phrase. If this phone already held this wallet, its " +
+                        "channel data is still here and is kept. On a new phone, pick your channel backup in " +
+                        "Settings, under Lightning channel backup, once the wallet is open.",
                     color = Pal.TextTertiary,
                     fontSize = 11.sp,
                     lineHeight = 15.sp

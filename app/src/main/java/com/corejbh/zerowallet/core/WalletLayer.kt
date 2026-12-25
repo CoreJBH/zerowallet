@@ -166,13 +166,16 @@ internal class WalletLayer(
     /**
      * Restores an existing 12/24 word wallet.
      *
-     * The node that may be running belongs to the wallet being replaced, and its store holds
-     * that wallet's channels and keys. So the phrase is not simply swapped in underneath a
-     * live node: the node is stopped under [WalletCore.nodeMutex] first, every chain's node
-     * data is deleted (nothing from the old wallet may be read back into the new one), and
-     * only then is the new phrase saved and the node started from it.
+     * The node that may be running belongs to the wallet being replaced, so the phrase is not
+     * simply swapped in underneath it: the node is stopped under [WalletCore.nodeMutex] first,
+     * the phrase is saved, every chain's store is settled, and only then does a node start.
+     *
+     * No store is deleted here. Open channels exist only in the store, and the common reason to
+     * be on this path with one still on the phone is the *same* wallet whose Keystore key died
+     * with the screen lock. [RestoreStores] keeps the restored wallet's own store in place and
+     * sets another wallet's aside, by comparing node ids.
      */
-    suspend fun restoreWallet(mnemonic: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun restoreWallet(mnemonic: String): Result<WalletRestored> = withContext(Dispatchers.IO) {
         runCatching {
             val normalized = Bip39.normalize(mnemonic)
             val unknown = Bip39.firstUnknownWord(normalized)
@@ -182,22 +185,24 @@ internal class WalletLayer(
             if (!Bip39.isValidMnemonic(normalized)) {
                 throw IllegalArgumentException("That recovery phrase is not valid (word count or checksum)")
             }
+            val nodeId = NodeIdentity.nodeIdOf(normalized)
             core.nodeMutex.withLock {
-                // Checked before anything on this phone is touched. The node store of the
-                // wallet being replaced is deleted a few lines down, and a seal that turned
-                // out to need an authentication afterwards would leave the user with neither
-                // the old wallet nor the new one.
+                // Checked before the running node is stopped: a seal that turned out to need an
+                // authentication afterwards would leave the user with no node for a phrase
+                // that was never saved.
                 checkSealPossible()
                 core.lifecycle.onUserStart()
                 core.prefs.nodeStoppedByUser = false
                 runtime.stopNodeLocked(keepState = false, nextStarting = true)
-                core.clearNodeData()
+                // The phrase first, the stores after. Dying in between leaves the new phrase
+                // over the old store, which ldk-node refuses to open; the other way round
+                // leaves the old phrase with no store, which starts as an empty wallet.
                 sealSeed(normalized)
+                val channelDataOnPhone = settleStores(nodeId)
                 // A different wallet: any start still waiting for the lock was asked for by
                 // the one this phrase replaces.
                 core.walletEpoch.incrementAndGet()
                 core.prefs.seedBackedUp = true
-                core.prefs.forgetNodeIdentity()
                 core.prefs.walletCreatedAtEpochSecs = System.currentTimeMillis() / 1000L
                 // The phrase may belong to another wallet than the one this snapshot was taken from,
                 // and that is true of every chain's snapshot, not only the active one.
@@ -214,9 +219,42 @@ internal class WalletLayer(
                 }
                 runtime.startNodeLocked(normalized)
                 // The wallet is restored even if the start failed; its error is on the state.
-                Unit
+                WalletRestored(channelDataOnPhone)
             }
         }
+    }
+
+    /**
+     * Keeps, sets aside or puts back every chain's store for the wallet [restoredNodeId].
+     *
+     * @return true when this wallet's own channel data is on the phone, on any chain.
+     */
+    private fun settleStores(restoredNodeId: String): Boolean {
+        val stores = RestoreStores(core.storeVault)
+        val stamp = System.currentTimeMillis()
+        val outcomes = ChainNetwork.entries.map { network ->
+            val outcome = stores.settle(network.id, core.prefs.lastNodeId(network), restoredNodeId, stamp)
+            when (outcome) {
+                RestoredStore.KEPT -> Unit
+                RestoredStore.PUT_BACK -> {
+                    core.prefs.forgetNodeIdentity(network)
+                    core.prefs.recordNodeIdentity(network, restoredNodeId, -1)
+                }
+                RestoredStore.SET_ASIDE, RestoredStore.NONE -> core.prefs.forgetNodeIdentity(network)
+                RestoredStore.FAILED -> throw IllegalStateException(
+                    "The channel data of the wallet that was on this phone could not be set " +
+                        "aside, so this wallet was not started. Nothing was deleted. Try again."
+                )
+            }
+            outcome
+        }
+        val onPhone = outcomes.any { it == RestoredStore.KEPT || it == RestoredStore.PUT_BACK }
+        if (onPhone) {
+            core.say("The channel data on this phone belongs to this wallet and was kept.")
+        } else if (RestoredStore.SET_ASIDE in outcomes) {
+            core.say("The previous wallet's channel data was set aside, not deleted.")
+        }
+        return onPhone
     }
 
     /**
