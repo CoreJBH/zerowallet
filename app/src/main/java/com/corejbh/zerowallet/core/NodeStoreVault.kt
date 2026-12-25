@@ -66,14 +66,18 @@ internal sealed class StoreOpenResult {
  * a staging directory, the staging directory is renamed into place, and only then is the
  * container deleted. When both are present - a seal that died while deleting files, or an
  * open that died before deleting the container - the container wins, because it is the copy
- * that was complete when it was written, and the plaintext is only ever a remnant of it.
+ * that was complete when it was written, and the plaintext is only ever a remnant of it. That
+ * holds for a seal as well as an open, and it holds because an open that cannot delete its
+ * container fails instead of leaving the two side by side with a node writing to one of them.
  *
  * Nothing here touches Android except through [cipherFor], so every one of those orderings is
  * covered by plain JVM tests.
  */
 internal class NodeStoreVault(
     private val root: File,
-    private val cipherFor: StoreCipherFactory
+    private val cipherFor: StoreCipherFactory,
+    /** Removes an opened container; a parameter so a test can make the filesystem refuse. */
+    private val remove: (File) -> Boolean = File::delete
 ) {
 
     /** The sealed container for [networkId]. */
@@ -101,6 +105,15 @@ internal class NodeStoreVault(
         if (!live.walkTopDown().any { it.isFile }) {
             clearLeftovers(networkId)
             return StoreSealResult.NothingToSeal
+        }
+        if (container.isFile) {
+            // [open] never leaves a live store beside its container, so a directory here is
+            // what a seal that died while deleting had not got to yet - some of its files
+            // already zeroed. Sealing it would replace the one complete copy with that.
+            wipeTree(live)
+            clearLeftovers(networkId)
+            clearStaging(networkId)
+            return StoreSealResult.Sealed
         }
         root.mkdirs()
         val temporary = File(root, "$networkId$CONTAINER_SUFFIX$TEMP_SUFFIX")
@@ -133,6 +146,7 @@ internal class NodeStoreVault(
             temporary.delete()
             return StoreSealResult.Failed("The sealed node store could not be put in place")
         }
+        syncDirectory(root)
         wipeTree(live)
         clearStaging(networkId)
         return StoreSealResult.Sealed
@@ -169,6 +183,7 @@ internal class NodeStoreVault(
                     plain.close()
                 }
             }
+            staging.walkTopDown().filter { it.isDirectory }.forEach(::syncDirectory)
         } catch (t: Throwable) {
             deleteTree(staging)
             return StoreOpenResult.Failed(t.message ?: "The node store could not be opened")
@@ -180,7 +195,16 @@ internal class NodeStoreVault(
             deleteTree(staging)
             return StoreOpenResult.Failed("The node store could not be put back in place")
         }
-        container.delete()
+        // The files are synced; the names they were just given have to be on the disk too
+        // before the container, the only other copy, goes.
+        syncDirectory(root)
+        if (!remove(container) && container.exists()) {
+            // Left behind, it would win over the live store at the next open and take the
+            // channels back to the state they had today. The store is still complete in it, so
+            // the directory goes and the node does not start on a copy that would be undone.
+            deleteTree(live)
+            return StoreOpenResult.Failed("The sealed copy of the node store could not be removed")
+        }
         return StoreOpenResult.Opened
     }
 
@@ -207,7 +231,85 @@ internal class NodeStoreVault(
         }
     }
 
+    // ------------------------------------------------------ another wallet's store
+
+    /** True when [networkId] holds a store: sealed, open, or displaced by an interrupted import. */
+    fun hasStore(networkId: String): Boolean =
+        isSealed(networkId) || holdsFiles(storeDir(networkId)) || displaced(networkId).isNotEmpty()
+
+    /**
+     * Moves [networkId]'s store out of the node's way without deleting it, under the node id
+     * it belongs to, so [putBack] can find it if that wallet is restored here again.
+     *
+     * It is sealed first when it can be. A store that will not seal is moved as it is: another
+     * wallet's channels in the clear, readable to this app only, are better than none.
+     *
+     * @return false when it could not be moved; the store is then where it was.
+     */
+    fun setAside(networkId: String, owner: String, stamp: Long): Boolean {
+        val kept = "$KEPT_PREFIX-$networkId-${owner.lowercase()}-$stamp"
+        val container = sealedFile(networkId)
+        val live = storeDir(networkId)
+        // Beside a complete container, the directory is only what an interrupted seal left.
+        if (container.isFile) deleteTree(live) else if (holdsFiles(live)) seal(networkId)
+        val older = displaced(networkId)
+        val moved = when {
+            container.isFile -> container.renameTo(File(root, kept + CONTAINER_SUFFIX))
+            holdsFiles(live) -> live.renameTo(File(root, kept))
+            // An import died between its two renames: its displaced folder is the store.
+            older.isNotEmpty() -> older.last().renameTo(File(root, kept))
+            else -> true
+        }
+        if (!moved) return false
+        // What an earlier import displaced belongs to the same wallet. Left under its own name
+        // the next start would take it for the new wallet's interrupted import and open it.
+        return displaced(networkId).withIndex().all { (index, folder) ->
+            folder.renameTo(File(root, "$kept$OLDER_MARK$index"))
+        }
+    }
+
+    /**
+     * Puts the newest store set aside for [owner] back as [networkId]'s store.
+     *
+     * Does nothing while the chain has a store of its own.
+     */
+    fun putBack(networkId: String, owner: String): Boolean {
+        if (owner.isBlank() || hasStore(networkId)) return false
+        val prefix = "$KEPT_PREFIX-$networkId-${owner.lowercase()}-"
+        val kept = root.listFiles().orEmpty()
+            .filter { it.name.startsWith(prefix) && !it.name.contains(OLDER_MARK) }
+            .maxByOrNull { it.name.removePrefix(prefix).removeSuffix(CONTAINER_SUFFIX).toLongOrNull() ?: -1L }
+            ?: return false
+        if (kept.isFile) return kept.renameTo(sealedFile(networkId))
+        deleteTree(storeDir(networkId))
+        return kept.renameTo(storeDir(networkId))
+    }
+
+    /** Folders an import displaced and never cleaned up, oldest first. */
+    private fun displaced(networkId: String): List<File> =
+        root.listFiles().orEmpty()
+            .filter { it.isDirectory && NodeDirs.isPrevious(it.name, networkId) }
+            .sortedBy { it.name }
+
+    private fun holdsFiles(directory: File): Boolean =
+        directory.isDirectory && directory.walkTopDown().any { it.isFile }
+
     // ------------------------------------------------------------------ internals
+
+    /**
+     * Asks the filesystem to write [directory]'s own entries, so a rename survives a power cut.
+     *
+     * Best effort: Android allows it on app storage, and a platform that does not has nothing
+     * else to offer.
+     */
+    private fun syncDirectory(directory: File) {
+        runCatching {
+            java.nio.channels.FileChannel.open(
+                directory.toPath(),
+                java.nio.file.StandardOpenOption.READ
+            ).use { it.force(true) }
+        }
+    }
 
     private class Header(val bytes: ByteArray, val iv: ByteArray)
 
@@ -313,5 +415,11 @@ internal class NodeStoreVault(
 
         /** The suffix of the directory an open unpacks into before the swap. */
         const val STAGING_SUFFIX = ".unseal"
+
+        /** The start of the name of a store set aside for the wallet it belongs to. */
+        const val KEPT_PREFIX = "kept"
+
+        /** Marks an older copy set aside along with a store; it is never put back by itself. */
+        private const val OLDER_MARK = "-older-"
     }
 }

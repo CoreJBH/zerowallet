@@ -201,6 +201,80 @@ class NodeStoreVaultTest {
     }
 
     @Test
+    fun `a store file past 64 MiB seals and opens again`() {
+        // ldk-node keeps channels and the gossip graph in one SQLite file. The reader used to
+        // stop at 64 MiB per file while the writer did not, so this store sealed, lost its
+        // plaintext and never opened.
+        val dir = store(mapOf("channel_manager" to "state"))
+        val size = 65L * 1024L * 1024L
+        val database = File(dir, "ldk_node_data.sqlite")
+        java.io.RandomAccessFile(database, "rw").use {
+            it.setLength(size)
+            it.seek(size - 4)
+            it.write(byteArrayOf(1, 2, 3, 4))
+        }
+        val vault = vault()
+        assertEquals(StoreSealResult.Sealed, vault.seal("mainnet"))
+        assertEquals(StoreOpenResult.Opened, vault.open("mainnet"))
+        assertEquals(size, database.length())
+        java.io.RandomAccessFile(database, "r").use {
+            it.seek(size - 4)
+            assertEquals(1, it.read())
+        }
+    }
+
+    @Test
+    fun `a store the reader would refuse is never packed`() {
+        val dir = store(mapOf("a" to "x".repeat(600), "b" to "y".repeat(600)))
+        fun packs(limit: Long): Boolean = runCatching {
+            StoreArchive.pack(dir, java.io.ByteArrayOutputStream(), limit)
+        }.isSuccess
+        fun unpacks(limit: Long): Boolean {
+            val archive = java.io.ByteArrayOutputStream().also { StoreArchive.pack(dir, it) }
+            val target = Files.createTempDirectory("zwunpack").toFile()
+            return try {
+                runCatching { StoreArchive.unpack(archive.toByteArray().inputStream(), target, limit) }.isSuccess
+            } finally {
+                target.deleteRecursively()
+            }
+        }
+        for (limit in listOf(599L, 600L, 1_199L, 1_200L, 5_000L)) {
+            assertEquals("at $limit bytes", packs(limit), unpacks(limit))
+        }
+        assertTrue(packs(1_200L))
+        assertFalse(packs(1_199L))
+    }
+
+    @Test
+    fun `sealing again over a half-deleted remnant keeps the complete container`() {
+        // A stop on another chain seals every chain it finds. The process died while deleting
+        // this one's plaintext, so what is left of it must not replace the container.
+        val dir = store(mapOf("channel_manager" to "real-state"))
+        val vault = vault()
+        assertEquals(StoreSealResult.Sealed, vault.seal("mainnet"))
+        dir.mkdirs()
+        File(dir, "channel_manager").writeBytes(ByteArray(10))
+
+        assertTrue(vault.sealAll().isEmpty())
+        assertFalse("the remnant is gone", dir.exists())
+        assertEquals(StoreOpenResult.Opened, vault.open("mainnet"))
+        assertEquals("real-state", File(dir, "channel_manager").readText())
+    }
+
+    @Test
+    fun `an open that cannot remove the container does not hand over a store that would be undone`() {
+        store(mapOf("channel_manager" to "state"))
+        val vault = NodeStoreVault(root, TestCipherFactory(), remove = { false })
+        assertEquals(StoreSealResult.Sealed, vault.seal("mainnet"))
+
+        val result = vault.open("mainnet")
+        assertTrue(result is StoreOpenResult.Failed)
+        assertTrue("the container still holds the store", vault.isSealed("mainnet"))
+        assertFalse("no live copy the next open would throw away", File(root, "mainnet").exists())
+        assertEquals(StoreOpenResult.Opened, vault().open("mainnet"))
+    }
+
+    @Test
     fun `archive paths cannot escape the target`() {
         var refused = false
         try {

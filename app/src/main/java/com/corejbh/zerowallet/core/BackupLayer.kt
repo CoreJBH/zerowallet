@@ -63,6 +63,10 @@ internal class BackupLayer(
      * computed as it is written, so the wallet can later say which file it made and a test
      * save has something to compare the document it reads back against.
      *
+     * Nothing is recorded as backed up here: the sealed file is still in this app's cache, and
+     * a cancelled picker deletes it. Whoever puts it somewhere the user keeps it calls
+     * [recordSaved].
+     *
      * @param allowInteraction when false, the phrase is only read if the Keystore answers
      *   without asking the user - an automatic save runs while the wallet is open and must
      *   not raise a lock screen over work the user did not start.
@@ -130,26 +134,6 @@ internal class BackupLayer(
                         }
                     }
                     val sha256 = hex(digest.digest())
-                    // Remembered so Settings can say how old the last backup is, what it held
-                    // and which file it was: a snapshot nobody refreshed is the one that costs
-                    // a force-close, and a file nobody can identify cannot be tested.
-                    core.prefs.recordChannelBackup(
-                        manifest.createdAtEpochSecs,
-                        manifest.channelCount,
-                        sha256,
-                        sealed.length()
-                    )
-                    core.update {
-                        it.copy(
-                            lastChannelBackupEpochSecs = manifest.createdAtEpochSecs,
-                            lastChannelBackupChannels = manifest.channelCount,
-                            lastChannelBackupSha256 = sha256,
-                            lastChannelBackupBytes = sealed.length(),
-                            lastBackupFailed = false,
-                            lastBackupError = null,
-                            restoredLegacyFormat = false
-                        )
-                    }
                     ChannelBackupExport(
                         file = sealed,
                         fileName = sealed.name,
@@ -166,6 +150,33 @@ internal class BackupLayer(
                     if (wasRunning) runtime.startNodeLocked(mnemonic) else core.storeVault.sealAll()
                 }
             }
+        }
+    }
+
+    /**
+     * Remembers [export] as the wallet's newest backup, once it exists outside this app.
+     *
+     * This is what the card's `BACKED UP` badge, its age and its hash are read from: a file
+     * that was prepared and then cancelled, or handed to a share sheet that cannot say what
+     * became of it, is not a backup.
+     */
+    fun recordSaved(export: ChannelBackupExport) {
+        core.prefs.recordChannelBackup(
+            export.manifest.createdAtEpochSecs,
+            export.manifest.channelCount,
+            export.sha256,
+            export.sizeBytes
+        )
+        core.update {
+            it.copy(
+                lastChannelBackupEpochSecs = export.manifest.createdAtEpochSecs,
+                lastChannelBackupChannels = export.manifest.channelCount,
+                lastChannelBackupSha256 = export.sha256,
+                lastChannelBackupBytes = export.sizeBytes,
+                lastBackupFailed = false,
+                lastBackupError = null,
+                restoredLegacyFormat = false
+            )
         }
     }
 
@@ -192,7 +203,8 @@ internal class BackupLayer(
                     // the node is stopped still has a wallet to be compared against.
                     nodeId = core.snapshot.nodeId.ifBlank { core.prefs.lastNodeId(core.prefs.network) },
                     nowEpochSecs = System.currentTimeMillis() / 1000L,
-                    formatVersion = file.inputStream().use { ChannelBackup.formatOf(it) }
+                    formatVersion = file.inputStream().use { ChannelBackup.formatOf(it) },
+                    channelsOnPhone = channelsOnPhone()
                 )
             } finally {
                 wipeAndDelete(archive)
@@ -243,7 +255,8 @@ internal class BackupLayer(
                         networkId = core.prefs.network.id,
                         nodeId = core.snapshot.nodeId.ifBlank { core.prefs.lastNodeId(core.prefs.network) },
                         nowEpochSecs = System.currentTimeMillis() / 1000L,
-                        formatVersion = formatVersion
+                        formatVersion = formatVersion,
+                        channelsOnPhone = channelsOnPhone()
                     )
                     if (!review.canRestore) throw IllegalStateException(review.problems.first())
                     onStep?.invoke(RestoreStep.CHECKED)
@@ -360,6 +373,10 @@ internal class BackupLayer(
             )
         }
     }
+
+    /** Channels this phone's own store holds: the live count, or the last one a node reported. */
+    private fun channelsOnPhone(): Int =
+        maxOf(core.snapshot.channels.size, core.prefs.lastKnownChannelCount(core.prefs.network))
 
     /**
      * The wallet identity a channel backup manifest should carry.

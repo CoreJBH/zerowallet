@@ -133,15 +133,15 @@ alone, so the same file opens in either app. Once restored, the old app can be u
   either leaves the whole store on one side or the other, and a container that will not open
   deletes nothing and says so instead of starting an empty node over it.
 - **Automatic channel backups, while the wallet is open.** After a channel opens, closes or
-  becomes ready, a save runs a minute later; leaving the screen is the session's last chance
-  and runs one too. Both go through `AT MOST ONCE PER` 15 minutes, an hour or a day (the user
+  becomes ready, a save runs about twenty seconds later; leaving the screen is the session's
+  last chance and runs one too. All go through `AT MOST ONCE PER` 15 minutes, an hour or a day (the user
   picks), at most three saves a day, and the newest three files kept. The folder is chosen
   once with the system folder picker and kept with a persistable grant, and the file is the
   same `.zwbackup` a manual save writes. There is deliberately no `WorkManager` job and no
   background service: `Auto saves run while the wallet is open — this wallet keeps no
   background service.` is printed on the card, because that is the whole truth of it. A save
-  whose recovery phrase cannot be read without the user waits for the next authentication
-  instead of raising a lock screen.
+  whose recovery phrase cannot be read without the user runs when the wallet is next unlocked,
+  in that session or a later one, instead of raising a lock screen.
 - **A backup card that says where the wallet stands.** One of six badges - `BACKED UP`,
   `BACKUP DUE`, `NO CHANNEL BACKUP`, `LAST BACKUP FAILED`, `RESTORED FROM OLD FORMAT`,
   `NO CHANNELS YET` - a line with the saved time, its age, the channels it held and how many
@@ -149,7 +149,9 @@ alone, so the same file opens in either app. Once restored, the old app can be u
   and `Test backup`. `Test backup` writes a real file into the chosen folder, reads that same
   document back, compares its SHA-256 with the one the export computed and opens it with the
   recovery phrase: the only way to know before the phone is gone that the copy which exists
-  can be restored. The home screen shows one line - and only when a backup is a day old,
+  can be restored. A backup counts only once its file is written: a cancelled save dialog
+  changes nothing on the card, and a shared file does not either, because the wallet cannot
+  see what the other app did with it. The home screen shows one line - and only when a backup is a day old,
   failed, or channels moved since it - which opens the card.
 - **A restore that shows its steps.** `Restore` is a six-step sheet: what the file is, the
   manifest it holds, what will be replaced, the device-lock prompt, a five-row checklist that
@@ -451,35 +453,48 @@ Compose UI  ──  WalletViewModel (lock state machine)  ──  NodeManager (f
 
 ## Known limits
 
+- **Restoring a phrase never deletes channel data.** The node store on this phone is compared
+  with the restored phrase by node id: this wallet's own store is kept and the node starts on
+  it, another wallet's store is set aside, sealed, under that wallet's node id and put back if
+  its phrase is restored here again. A channel backup is offered only when this wallet has no
+  channel data on the phone, because the backup is older than the store. Wiping the wallet
+  deletes everything, including what was set aside. A store that was set aside and then used
+  on another phone in the meantime is out of date and carries the same risk as an old backup.
 - **A recovery phrase restores on-chain bitcoin, not open channels.** Channel state lives on
   this phone (`ldk-node` storage). There is no hosted SCB or VSS service: the phone only
   writes a channel backup when the user saves one (Settings, encrypted with the phrase), and
   nobody recovers it for them. Without such a file a lost phone loses the funds in open
-  channels. A backup is a snapshot too, so a channel that changed after it was saved may close
-  when restored. ldk-node 0.7.0 exposes no Static Channel Backup export (`Node` has no
+  channels. A backup is a snapshot too, and one payment after it was saved makes it out of
+  date. **Restoring an out-of-date backup can lose the whole balance of a channel**: a force
+  close from it broadcasts a cancelled state, which Lightning lets the peer punish by taking
+  everything. If the peer proves first that this phone is behind, LDK stops the app instead,
+  and it stops again at each start; the way out is asking that peer to close the channel. So
+  restore a channel backup only when the phone it came from is lost or its data is gone, and
+  never force-close right after. ldk-node 0.7.0 exposes no Static Channel Backup export (`Node` has no
   `export_channel_backup`, only `exportPathfindingScores`), so there is nothing smaller and
   safer to write: the store is the whole channel state or nothing, and a restore replaces it
   in place. The restore confirmation therefore opens the file first and shows the date it was
   made, how old that is, the chain, the channel count and the wallet's node id, refuses a file
   from another chain or another wallet, asks the user to acknowledge that an older state
-  force-closes the channels that moved before the Restore button becomes available, and names
+  can cost the whole balance of a channel that moved before the Restore button becomes available, and names
   a file written in an older backup format (v1 or v2, whose key is derived more cheaply) with
   the advice to save a fresh backup once it has been restored. A restore interrupted between
   moving the old store aside and putting the new one in place is put back on the next start,
   so an interrupted import cannot leave a wallet that opens empty with its store on disk. Settings
   also shows how old the last backup from this phone is, because a snapshot nobody refreshed
-  is the one that costs a force-close. Keep channel amounts small. Restoring a backup replaces the node data in place and
+  is the one that costs a channel. Keep channel amounts small. Restoring a backup replaces the node data in place and
   keeps it: if the node cannot start afterwards because the chain source is unreachable, the
   restored data stays and the node is started again when the connection is back, rather than
   the restore being rolled back over a network problem. Only a backup that cannot be read or
   written, or that the node refuses to open, puts the previous data back.
-- **The node store is not encrypted at rest.** `files/ldk-node/<network>/` is what ldk-node
-  0.7.0 writes, and it has no encrypted-store option: the channel monitors sit in plain SQLite
-  files while the app runs. The app's private storage, `allowBackup="false"` and Android's
-  file-based encryption keep them from other apps and from a phone that is off or locked, but
-  a rooted or unlocked phone hands over the channel balance. [docs/at-rest.md](docs/at-rest.md)
-  lists the options that were considered (an idle stop, encrypting the directory, a separate
-  process) and what each actually buys, so the boundary is stated rather than implied.
+- **The node store is plain files while the node runs.** ldk-node 0.7.0 has no encrypted-store
+  option: the channel monitors sit in plain SQLite files under `files/ldk-node/<network>/` for
+  as long as the node is up. Since 1.3.1 every stop seals them into one container under a
+  Keystore key, but a process that is killed rather than stopped leaves them plain until the
+  next stop. The app's private storage, `allowBackup="false"` and Android's file-based
+  encryption keep them from other apps and from a phone that is off, but a rooted phone, or
+  code running as this app, reaches the channel balance. [docs/at-rest.md](docs/at-rest.md)
+  says what the seal does and does not buy.
 - Channel funds need an on-chain reserve (about 1% of channel size) plus funding fees, and
   closing a channel costs an on-chain transaction.
 - Testnet4 is not exposed by ldk-node 0.7.0, so Testnet3 is the test network offered.

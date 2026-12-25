@@ -120,6 +120,10 @@ internal class WalletCore(context: Context) {
     @Volatile
     var onChannelStoreChanged: (() -> Unit)? = null
 
+    /** Raised when the device lock has just opened the phrase; set by [NodeManager]. */
+    @Volatile
+    var onSeedUnlocked: (() -> Unit)? = null
+
     fun channelStoreChanged() {
         onChannelStoreChanged?.invoke()
     }
@@ -210,7 +214,7 @@ internal class WalletCore(context: Context) {
      */
     fun reportInvalidatedKey() = reportBrokenWallet(
         "This wallet's key was invalidated when the phone's screen lock was removed or " +
-            "reset. Restore the wallet with its recovery phrase."
+            "reset. Restore the wallet with its recovery phrase. The channel data on this phone is kept."
     )
 
     /**

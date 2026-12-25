@@ -45,6 +45,10 @@ class NodeManager(context: Context) {
         // A channel that moved is what an automatic save waits for; the runtime raises it
         // and the backup layer decides whether the interval and the daily limit allow one.
         core.onChannelStoreChanged = { autoBackup.onChannelsChanged() }
+        // An automatic save that found the phrase locked runs when the user opens the wallet.
+        core.onSeedUnlocked = { autoBackup.onUnlocked() }
+        // A manual save counts as a backup when its file exists, not when it was prepared.
+        BackupTransfer.onSaved = { backup.recordSaved(it) }
     }
 
     val state: StateFlow<WalletState> = core.state
@@ -77,7 +81,7 @@ class NodeManager(context: Context) {
     suspend fun createWallet(wordCount: Int = 12): String = wallet.createWallet(wordCount)
 
     /** Replaces this device's wallet with the one [mnemonic] belongs to. */
-    suspend fun restoreWallet(mnemonic: String): Result<Unit> = wallet.restoreWallet(mnemonic)
+    suspend fun restoreWallet(mnemonic: String): Result<WalletRestored> = wallet.restoreWallet(mnemonic)
 
     /**
      * The recovery phrase, opened from the Keystore for this call only.

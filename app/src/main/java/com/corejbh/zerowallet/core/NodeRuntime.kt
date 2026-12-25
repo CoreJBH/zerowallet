@@ -181,7 +181,9 @@ internal class NodeRuntime(
             when (val opened = core.storeVault.open(network.id)) {
                 is StoreOpenResult.Failed -> throw NodeStartFailure(
                     "The node store on this phone could not be opened: ${opened.detail}. " +
-                        "Restore the wallet from its recovery phrase, then from a channel backup if you have one."
+                        "Nothing was deleted. If you have a channel backup, restore it in Settings, under " +
+                        "Lightning channel backup. Without one, wiping the wallet and restoring its " +
+                        "phrase brings back the on-chain coins and gives up the channels."
                 )
                 else -> storeOpened = true
             }

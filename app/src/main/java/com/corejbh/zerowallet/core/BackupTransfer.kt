@@ -69,6 +69,15 @@ object BackupTransfer {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * Told about an export once its bytes are in the document the user chose.
+     *
+     * Set by [NodeManager] to [BackupLayer.recordSaved]. A cancel, a write that failed and an
+     * export that expired never reach it.
+     */
+    @Volatile
+    internal var onSaved: ((ChannelBackupExport) -> Unit)? = null
+
     private var host: Activity? = null
     private var saveLauncher: ((String) -> Unit)? = null
     private var openLauncher: (() -> Unit)? = null
@@ -206,6 +215,7 @@ object BackupTransfer {
             // user chose, or the write failed and the file is stale.
             BackupLayer.wipeAndDelete(export.file)
             written.onSuccess {
+                onSaved?.invoke(export)
                 publish(
                     "Saved ${export.fileName} - ${export.manifest.channelCount} channels, " +
                         "${(export.sizeBytes / 1024).coerceAtLeast(1)} KB, sealed with your recovery phrase.",

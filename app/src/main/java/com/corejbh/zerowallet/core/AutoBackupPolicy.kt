@@ -6,7 +6,10 @@ internal enum class AutoBackupTrigger {
     CHANNEL_CHANGED,
 
     /** The app left the screen: the last moment this session can write one. */
-    BACKGROUND
+    BACKGROUND,
+
+    /** The user opened the wallet with the device lock, and a change is still unsaved. */
+    UNLOCKED
 }
 
 /** Why an automatic save did not run. */
@@ -30,8 +33,8 @@ internal data class AutoBackupDecision(val run: Boolean, val skip: AutoBackupSki
  * When this wallet is allowed to write an automatic channel backup.
  *
  * The wallet has no background service and is not getting one: an automatic save happens
- * while the app is open, either a minute after a channel moved or at the moment the app
- * leaves the screen. Both go through the same three limits, so a busy channel cannot turn
+ * while the app is open - shortly after a channel moved, at the moment the app leaves the
+ * screen, or when the wallet is unlocked with a change still unsaved. All go through the same three limits, so a busy channel cannot turn
  * into a write every minute:
  *
  * - an interval the user picks (15 minutes, an hour or a day);
@@ -42,8 +45,14 @@ internal data class AutoBackupDecision(val run: Boolean, val skip: AutoBackupSki
  */
 internal object AutoBackupPolicy {
 
-    /** The longest a save may wait after the store changed, before it is due anyway. */
-    const val DEBOUNCE_SECONDS = 60L
+    /**
+     * How long a save waits after the store changed, so a burst of changes is one file.
+     *
+     * It has to be well inside the 60 seconds the Keystore answers for after the user
+     * authenticated. Opening or closing a channel is such an authentication, so a save that
+     * follows it soon can read the phrase; at 60 seconds it always arrived just too late.
+     */
+    const val DEBOUNCE_SECONDS = 20L
 
     /** Saves allowed in one day, whatever the interval is set to. */
     const val MAX_PER_DAY = 3

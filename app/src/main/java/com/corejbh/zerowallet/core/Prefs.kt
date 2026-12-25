@@ -120,6 +120,16 @@ class Prefs internal constructor(
         set(value) = prefs.edit().putBoolean(KEY_RESTORED_LEGACY, value).apply()
 
     /** Automatic channel backups: on, the SAF folder, how often, and when one last ran. */
+    /**
+     * True from the moment a channel moved until an automatic save holds that change.
+     *
+     * Kept on disk because the save that could not read the phrase usually runs in the next
+     * session, after this process is gone.
+     */
+    var autoBackupPending: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_BACKUP_PENDING, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_BACKUP_PENDING, value).apply()
+
     var autoBackupEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTO_BACKUP_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_BACKUP_ENABLED, value).apply()
@@ -223,6 +233,14 @@ class Prefs internal constructor(
         if (nodeId.isNotBlank()) editor.putString(KEY_LAST_NODE_ID + network.id, nodeId)
         if (channelCount >= 0) editor.putInt(KEY_LAST_CHANNEL_COUNT + network.id, channelCount)
         editor.apply()
+    }
+
+    /** Forgets who the store on [network] belonged to, once that store is no longer there. */
+    fun forgetNodeIdentity(network: ChainNetwork) {
+        prefs.edit()
+            .remove(KEY_LAST_NODE_ID + network.id)
+            .remove(KEY_LAST_CHANNEL_COUNT + network.id)
+            .apply()
     }
 
     /** A new phrase is a different wallet: the identity of the old one does not carry over. */
@@ -435,6 +453,7 @@ class Prefs internal constructor(
         private const val KEY_BACKUP_FAILED = "channel_backup_failed"
         private const val KEY_BACKUP_ERROR = "channel_backup_error"
         private const val KEY_RESTORED_LEGACY = "channel_backup_restored_legacy"
+        private const val KEY_AUTO_BACKUP_PENDING = "auto_backup_pending"
         private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
         private const val KEY_AUTO_BACKUP_URI = "auto_backup_folder_uri"
         private const val KEY_AUTO_BACKUP_LABEL = "auto_backup_folder_label"
