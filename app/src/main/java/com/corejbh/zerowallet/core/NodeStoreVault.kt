@@ -66,14 +66,18 @@ internal sealed class StoreOpenResult {
  * a staging directory, the staging directory is renamed into place, and only then is the
  * container deleted. When both are present - a seal that died while deleting files, or an
  * open that died before deleting the container - the container wins, because it is the copy
- * that was complete when it was written, and the plaintext is only ever a remnant of it.
+ * that was complete when it was written, and the plaintext is only ever a remnant of it. That
+ * holds for a seal as well as an open, and it holds because an open that cannot delete its
+ * container fails instead of leaving the two side by side with a node writing to one of them.
  *
  * Nothing here touches Android except through [cipherFor], so every one of those orderings is
  * covered by plain JVM tests.
  */
 internal class NodeStoreVault(
     private val root: File,
-    private val cipherFor: StoreCipherFactory
+    private val cipherFor: StoreCipherFactory,
+    /** Removes an opened container; a parameter so a test can make the filesystem refuse. */
+    private val remove: (File) -> Boolean = File::delete
 ) {
 
     /** The sealed container for [networkId]. */
@@ -101,6 +105,15 @@ internal class NodeStoreVault(
         if (!live.walkTopDown().any { it.isFile }) {
             clearLeftovers(networkId)
             return StoreSealResult.NothingToSeal
+        }
+        if (container.isFile) {
+            // [open] never leaves a live store beside its container, so a directory here is
+            // what a seal that died while deleting had not got to yet - some of its files
+            // already zeroed. Sealing it would replace the one complete copy with that.
+            wipeTree(live)
+            clearLeftovers(networkId)
+            clearStaging(networkId)
+            return StoreSealResult.Sealed
         }
         root.mkdirs()
         val temporary = File(root, "$networkId$CONTAINER_SUFFIX$TEMP_SUFFIX")
@@ -133,6 +146,7 @@ internal class NodeStoreVault(
             temporary.delete()
             return StoreSealResult.Failed("The sealed node store could not be put in place")
         }
+        syncDirectory(root)
         wipeTree(live)
         clearStaging(networkId)
         return StoreSealResult.Sealed
@@ -169,6 +183,7 @@ internal class NodeStoreVault(
                     plain.close()
                 }
             }
+            staging.walkTopDown().filter { it.isDirectory }.forEach(::syncDirectory)
         } catch (t: Throwable) {
             deleteTree(staging)
             return StoreOpenResult.Failed(t.message ?: "The node store could not be opened")
@@ -180,7 +195,16 @@ internal class NodeStoreVault(
             deleteTree(staging)
             return StoreOpenResult.Failed("The node store could not be put back in place")
         }
-        container.delete()
+        // The files are synced; the names they were just given have to be on the disk too
+        // before the container, the only other copy, goes.
+        syncDirectory(root)
+        if (!remove(container) && container.exists()) {
+            // Left behind, it would win over the live store at the next open and take the
+            // channels back to the state they had today. The store is still complete in it, so
+            // the directory goes and the node does not start on a copy that would be undone.
+            deleteTree(live)
+            return StoreOpenResult.Failed("The sealed copy of the node store could not be removed")
+        }
         return StoreOpenResult.Opened
     }
 
@@ -208,6 +232,21 @@ internal class NodeStoreVault(
     }
 
     // ------------------------------------------------------------------ internals
+
+    /**
+     * Asks the filesystem to write [directory]'s own entries, so a rename survives a power cut.
+     *
+     * Best effort: Android allows it on app storage, and a platform that does not has nothing
+     * else to offer.
+     */
+    private fun syncDirectory(directory: File) {
+        runCatching {
+            java.nio.channels.FileChannel.open(
+                directory.toPath(),
+                java.nio.file.StandardOpenOption.READ
+            ).use { it.force(true) }
+        }
+    }
 
     private class Header(val bytes: ByteArray, val iv: ByteArray)
 
