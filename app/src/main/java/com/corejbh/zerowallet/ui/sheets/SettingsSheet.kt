@@ -132,8 +132,9 @@ fun SettingsSheet(
                         if (share) {
                             runCatching { shareBackup(context, export) }
                                 .onFailure { backupError = "Could not share the backup: ${it.message}" }
-                            backupNote = "Backup ready: ${export.manifest.channelCount} channels, sealed " +
-                                "with your recovery phrase."
+                            backupNote = "Handed over: ${export.manifest.channelCount} channels, sealed with " +
+                                "your recovery phrase. This phone cannot see whether the other app kept " +
+                                "it, so this does not count as backed up."
                         } else if (!BackupTransfer.requestSave(export)) {
                             backupError = "The file picker is not available right now"
                         }

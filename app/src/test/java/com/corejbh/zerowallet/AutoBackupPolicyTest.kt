@@ -105,8 +105,10 @@ class AutoBackupPolicyTest {
     }
 
     @Test
-    fun `the debounce is the minute a channel change waits`() {
-        assertEquals(60L, AutoBackupPolicy.DEBOUNCE_SECONDS)
+    fun `a save after a channel change still falls inside the authentication that caused it`() {
+        // The Keystore answers for 60 seconds after the device lock; the channel's own event
+        // takes a few of them to arrive.
+        assertTrue(AutoBackupPolicy.DEBOUNCE_SECONDS <= 30L)
         assertEquals(3, AutoBackupPolicy.MAX_PER_DAY)
     }
 

@@ -120,6 +120,10 @@ internal class WalletCore(context: Context) {
     @Volatile
     var onChannelStoreChanged: (() -> Unit)? = null
 
+    /** Raised when the device lock has just opened the phrase; set by [NodeManager]. */
+    @Volatile
+    var onSeedUnlocked: (() -> Unit)? = null
+
     fun channelStoreChanged() {
         onChannelStoreChanged?.invoke()
     }

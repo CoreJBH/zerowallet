@@ -133,15 +133,15 @@ alone, so the same file opens in either app. Once restored, the old app can be u
   either leaves the whole store on one side or the other, and a container that will not open
   deletes nothing and says so instead of starting an empty node over it.
 - **Automatic channel backups, while the wallet is open.** After a channel opens, closes or
-  becomes ready, a save runs a minute later; leaving the screen is the session's last chance
-  and runs one too. Both go through `AT MOST ONCE PER` 15 minutes, an hour or a day (the user
+  becomes ready, a save runs about twenty seconds later; leaving the screen is the session's
+  last chance and runs one too. All go through `AT MOST ONCE PER` 15 minutes, an hour or a day (the user
   picks), at most three saves a day, and the newest three files kept. The folder is chosen
   once with the system folder picker and kept with a persistable grant, and the file is the
   same `.zwbackup` a manual save writes. There is deliberately no `WorkManager` job and no
   background service: `Auto saves run while the wallet is open — this wallet keeps no
   background service.` is printed on the card, because that is the whole truth of it. A save
-  whose recovery phrase cannot be read without the user waits for the next authentication
-  instead of raising a lock screen.
+  whose recovery phrase cannot be read without the user runs when the wallet is next unlocked,
+  in that session or a later one, instead of raising a lock screen.
 - **A backup card that says where the wallet stands.** One of six badges - `BACKED UP`,
   `BACKUP DUE`, `NO CHANNEL BACKUP`, `LAST BACKUP FAILED`, `RESTORED FROM OLD FORMAT`,
   `NO CHANNELS YET` - a line with the saved time, its age, the channels it held and how many
@@ -149,7 +149,9 @@ alone, so the same file opens in either app. Once restored, the old app can be u
   and `Test backup`. `Test backup` writes a real file into the chosen folder, reads that same
   document back, compares its SHA-256 with the one the export computed and opens it with the
   recovery phrase: the only way to know before the phone is gone that the copy which exists
-  can be restored. The home screen shows one line - and only when a backup is a day old,
+  can be restored. A backup counts only once its file is written: a cancelled save dialog
+  changes nothing on the card, and a shared file does not either, because the wallet cannot
+  see what the other app did with it. The home screen shows one line - and only when a backup is a day old,
   failed, or channels moved since it - which opens the card.
 - **A restore that shows its steps.** `Restore` is a six-step sheet: what the file is, the
   manifest it holds, what will be replaced, the device-lock prompt, a five-row checklist that

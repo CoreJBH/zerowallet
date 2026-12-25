@@ -45,6 +45,10 @@ class NodeManager(context: Context) {
         // A channel that moved is what an automatic save waits for; the runtime raises it
         // and the backup layer decides whether the interval and the daily limit allow one.
         core.onChannelStoreChanged = { autoBackup.onChannelsChanged() }
+        // An automatic save that found the phrase locked runs when the user opens the wallet.
+        core.onSeedUnlocked = { autoBackup.onUnlocked() }
+        // A manual save counts as a backup when its file exists, not when it was prepared.
+        BackupTransfer.onSaved = { backup.recordSaved(it) }
     }
 
     val state: StateFlow<WalletState> = core.state

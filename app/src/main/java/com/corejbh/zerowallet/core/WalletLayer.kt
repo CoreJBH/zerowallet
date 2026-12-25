@@ -268,6 +268,7 @@ internal class WalletLayer(
                             error = null
                         )
                     }
+                    core.onSeedUnlocked?.invoke()
                     runtime.requestStart(read.mnemonic)
                 }
                 SecureStore.SeedRead.NeedsAuthentication ->
