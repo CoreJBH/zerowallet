@@ -31,8 +31,9 @@ class BackupTestReport(
  *
  * There is no background service and this wallet is not getting one: the node lives as long
  * as the process does, nothing is posted in the notification bar, and nothing wakes the phone
- * up to write a file. So an automatic save happens at one of the two moments this session can
- * offer - a minute after a channel moved, or as the app leaves the screen - and both go
+ * up to write a file. So an automatic save happens at one of the moments this session can
+ * offer - shortly after a channel moved, as the app leaves the screen, or when the wallet is
+ * unlocked with a change still unsaved - and all go
  * through [AutoBackupPolicy]'s interval and daily limit.
  *
  * The file is the same `.zwbackup` a manual save writes (format 3, sealed with the recovery
@@ -104,9 +105,10 @@ internal class AutoBackup(
         core.update { it.copy(autoBackupFolderLabel = null) }
     }
 
-    /** A channel opened, closed or became ready: one save a minute from now, if allowed. */
+    /** A channel opened, closed or became ready: one save shortly from now, if allowed. */
     fun onChannelsChanged() {
         if (!core.prefs.autoBackupEnabled) return
+        core.prefs.autoBackupPending = true
         debounce?.cancel()
         debounce = core.scope.launch {
             delay(AutoBackupPolicy.DEBOUNCE_SECONDS * 1_000L)
@@ -123,6 +125,15 @@ internal class AutoBackup(
         debounce = null
         if (!core.prefs.autoBackupEnabled) return
         core.scope.launch { runIfAllowed(AutoBackupTrigger.BACKGROUND) }
+    }
+
+    /**
+     * The device lock has just opened the phrase. A change no automatic save holds yet - most
+     * often because the save found the phrase locked - is written now, within the same limits.
+     */
+    fun onUnlocked() {
+        if (!core.prefs.autoBackupEnabled || !core.prefs.autoBackupPending) return
+        core.scope.launch { runIfAllowed(AutoBackupTrigger.UNLOCKED) }
     }
 
     /** The decision for a trigger right now, for the tests and for the card's wording. */
@@ -158,8 +169,9 @@ internal class AutoBackup(
         val nowMillis = System.currentTimeMillis()
         val export = backup.exportChannelBackup(allowInteraction = false).getOrElse { failure ->
             if (failure is BackupSeedLocked) {
-                // Not a failure of the backup: the phrase needs the user first. The next save
-                // after they authenticate goes ahead.
+                // Not a failure of the backup: the phrase needs the user first. [onUnlocked]
+                // runs it after the next unlock, in this session or a later one.
+                core.prefs.autoBackupPending = true
                 core.update { it.copy(autoBackupWaitingForUnlock = true) }
             } else {
                 recordFailure(failure.message ?: "The automatic backup could not be prepared")
@@ -173,6 +185,8 @@ internal class AutoBackup(
             recordFailure("The automatic backup could not be written to the chosen folder")
             return@withLock
         }
+        backup.recordSaved(export)
+        core.prefs.autoBackupPending = false
         folder.rotate(tree)
         val completedAt = System.currentTimeMillis() / 1_000L
         core.prefs.recordAutoBackupRun(completedAt)
@@ -235,6 +249,7 @@ internal class AutoBackup(
                         "The file in the folder does not match the one the wallet wrote."
                     )
                 }
+                backup.recordSaved(export)
                 folder.rotate(tree)
                 core.say("Test backup passed: the file in the folder opens with your recovery phrase.")
                 report
